@@ -37,7 +37,8 @@
 | # | Decision / action | Blocks |
 |---|---|---|
 | H1 | Is the game in-tree or out-of-tree? Out-of-tree => Task 1 is first and blocking; in-tree => may slip after Task 3. | Order of Task 1 |
-| H2 | UI library: ImGui vs RmlUi (license, input model). The seam (Task 1) is library-agnostic; the library itself is a game-repo concern. | Nothing in this plan |
+| H2 | **Both ImGui and RmlUi are supported** (RmlUi for player-facing UI, ImGui for dev/debug tools); the seam is multi-pass and library-agnostic. Nothing to decide except H8. | Nothing |
+| H8 | Do you want the optional sample adapters in `contrib/` (Task 1 Step 9), or will the game repo own them? Also confirm font/asset licensing for the samples (RmlUi needs a font file; FreeType is a dependency). | Task 1 Step 9 only |
 | H3 | Accept that promoted headers become committed API (stability promise) and the ABI bump to 4 forces recompiling external plugins. | Tasks 1, 4 |
 | H4 | Policy for existing saves: blob seam is additive (no `.vxc` bump). Confirm no `.vxc` change is wanted now. | Task 3 |
 | H5 | Test on a real Wayland session and a real GPU (CI container cannot render). | Task 5 verification, Tasks 6-7 visual checks |
@@ -46,6 +47,7 @@
 
 ## Review Focus
 
+- ImGui and RmlUi both active: a click on a UI widget must not also trigger gameplay input; closing one pass must not disturb the other's view (Task 1 tests).
 - Edit to a non-resident chunk: no hooks fire, no broadcast, returns false (Task 2 test).
 - Two plugins register authority policies; second must not erase first; unloading one removes only its own (Task 2 test).
 - Policy rejects a game-rule edit but not an engine-simulation edit when origin is `Simulation` (Task 2 test).
@@ -63,16 +65,23 @@
 - Test: `tests/PublicHeadersTest.cpp` (new), `tests/OverlayViewTest.cpp` (new)
 
 **Interfaces:**
-- Produces: `Renderer::renderChunk(const ChunkMeshHandle&...)` is NOT added (needs bgfx). Instead: `virtual void setPostSceneCallback(std::function<void(uint16_t firstFreeViewId)> cb) {}` and `virtual uint16_t firstOverlayViewId() const { return 2; }` on `Renderer`; `BgfxRenderer` invokes the callback inside `render()` after views 0 and 1 are submitted and before `bgfx::frame()` (`BgfxRenderer.cpp:558`).
+- Produces (in `include/renderer/Overlay.h`, no bgfx types):
+  - `using OverlayHandle = uint32_t;` (0 = invalid)
+  - `struct OverlayPass { std::function<void(uint16_t viewId, int width, int height)> submit; int order; };` Lower `order` draws first (convention: ImGui debug tools at 100, RmlUi game UI at 0, so debug draws on top of game UI).
+  - `virtual OverlayHandle Renderer::addOverlayPass(OverlayPass pass) { return 0; }` and `virtual void Renderer::removeOverlayPass(OverlayHandle) {}`
+  - Each pass gets its **own** view ID, allocated by the renderer starting at 2 and ascending in `order`; the renderer sets `setViewRect` and view mode `Sequential` for each, and calls every pass once per `render()` after views 0 and 1 are submitted and before `bgfx::frame()` (`BgfxRenderer.cpp:558`). Passes must set their own bgfx state, programs and scissor; the engine guarantees nothing about state left by a previous pass.
+  - Input routing, in `include/platform/InputCapture.h`: `class InputCapture { public: void registerConsumer(int priority, std::function<bool(const InputEvent&)> consumeIfHandled); bool dispatch(const InputEvent&); };` Events go to consumers in descending priority; the first to return true swallows the event so gameplay never sees a click on a UI widget. `Window` feeds it before the game's own input plugins.
+  - The engine itself links neither ImGui nor RmlUi; adapters live in the game repo or an optional `contrib/` sample (see Step 9).
 
 - [ ] **Step 1: Write failing test `PublicHeadersTest.PromotedHeadersCompileWithoutSrcInclude`** — a TU compiled with ONLY `include/` on its path (add an `OBJECT` library target `public-headers-check` in CMake linking `voxel-engine` PUBLIC include only, no `src`) that `#include`s `world/World.h`, `core/PluginManager.h`, `world/DecompositionManager.h`, `io/ChunkPersistence.h`, `platform/Window.h` and asserts `sizeof(World) > 0`.
 - [ ] **Step 2: Run build; expect failure** (`world/World.h: No such file`).
 - [ ] **Step 3: `git mv` the headers; rewrite internal includes to `world/...`, `core/...` style; fix every `#include "Voxel.h"`-style same-dir include.** Keep `.cpp` files in `src/`. Strip bgfx/GLFW/ENet from every moved header (grep `bgfx|GLFW|enet` over `include/` must be empty).
-- [ ] **Step 4: Write failing test `OverlayViewTest.PostSceneCallbackFiresOnceBeforeFrame`** using a fake `Renderer` subclass in the test that records call order (`render()` implemented to call the stored callback once with `firstOverlayViewId()`); assert callback ran exactly once per `render()` and id `>= 2`.
-- [ ] **Step 5: Implement the two virtuals (default no-op / return 2) in `Renderer`, override in `BgfxRenderer`** with a comment documenting the view layout: view 0 = sky + opaque chunks + highlight lines, view 1 = translucent chunks, 2+ free for overlays.
+- [ ] **Step 4: Write failing tests** using a fake `Renderer` subclass that mirrors the real allocation logic through a shared pure helper `allocateOverlayViews(std::vector<OverlayPass>&) -> std::vector<uint16_t>`: `OverlayViewTest.TwoPassesGetDistinctAscendingViewIdsFrom2`, `OverlayViewTest.OrderControlsDrawSequence` (RmlUi order 0 submits before ImGui order 100 regardless of registration order), `OverlayViewTest.RemovedPassNotCalled`, `OverlayViewTest.EachPassCalledOncePerRender`; and `InputCaptureTest.HigherPriorityConsumerSwallowsEvent`, `InputCaptureTest.UnhandledEventFallsThrough`, `InputCaptureTest.UnregisteredConsumerIgnored`.
+- [ ] **Step 5: Implement `Overlay.h`, the two virtuals (default no-op) in `Renderer`, the BgfxRenderer override, `allocateOverlayViews`, and `InputCapture`,** with a comment documenting the view layout: view 0 = sky + opaque chunks + highlight lines, view 1 = translucent chunks, 2+ = overlay passes in `order`. Check how `Window` currently surfaces input (not verified at plan time) and add the `InputCapture` feed there.
 - [ ] **Step 6: Update `docs/architecture.md` §12 (lines ~674-691, "deliberately still private" paragraph) to list the newly committed headers.**
 - [ ] **Step 7: Full build + `ctest`; expect all pass.**
-- [ ] **Step 8: Commit** `git commit -m "Promote core headers to include/ and add post-scene overlay seam"`
+- [ ] **Step 8: Commit** `git commit -m "Promote core headers to include/ and add multi-pass overlay seam"`
+- [ ] **Step 9 (optional, after H8): add `contrib/ui-adapters/` with a minimal ImGui adapter and a minimal RmlUi adapter** (each ~one file: bgfx render backend registered via `addOverlayPass`, input forwarded via `InputCapture`), built only with `-DLATTICE_BUILD_UI_ADAPTERS=ON` so the engine has no hard dependency on either. A smoke demo shows both on screen at once.
 
 ### Task 2: EditPipeline extraction with stacked policies (Feature 3)
 
