@@ -1,8 +1,13 @@
 #pragma once
 
 #include <bgfx/bgfx.h>
+#include <cstdint>
+#include <vector>
 
+#include "renderer/ChunkMeshData.h"   // MeshVertex
 #include "world/Chunk.h"
+
+struct ReadyMesh;   // renderer/RemeshScheduler.h (kept out of this header: it pulls in <thread>)
 
 // GPU-resident mesh for a single chunk: one static vertex buffer + one static
 // index buffer, built once when the chunk loads and destroyed when it unloads.
@@ -27,6 +32,13 @@ public:
     // BgfxRenderer::renderChunk).
     static ChunkMesh build(const Chunk& chunk, double voxelSizeM = 1.0);
 
+    // Creates the GPU buffers for a mesh that RemeshScheduler built on a worker thread.
+    // MAIN THREAD ONLY (bgfx resource creation). This is the upload half of build(); both
+    // go through the same code so a background-built mesh is identical to a synchronous one.
+    // The caller must check ReadyMesh::revision against the chunk's current revision first
+    // (RemeshScheduler::drain does), and destroy() the mesh it replaces.
+    static ChunkMesh upload(const ReadyMesh& ready);
+
     void destroy();
     bool empty() const { return opaqueCount_ == 0 && translucentCount_ == 0; }
 
@@ -43,6 +55,12 @@ public:
     int sizeVoxels() const { return sizeVoxels_; }
 
 private:
+    // The single place chunk geometry becomes bgfx buffers; shared by build() and
+    // upload() so a background-built mesh is byte-identical to a synchronous one.
+    static ChunkMesh uploadBuffers(int sizeVoxels, const std::vector<MeshVertex>& verts,
+                                   const std::vector<uint32_t>& opaqueIdx,
+                                   const std::vector<uint32_t>& translucentIdx);
+
     bgfx::VertexBufferHandle vbh_            = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle  opaqueIbh_      = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle  translucentIbh_ = BGFX_INVALID_HANDLE;

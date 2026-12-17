@@ -192,7 +192,7 @@
 - [ ] **Step 3: Fix the stale 4096 note in `architecture.md:471`.**
 - [ ] **Step 4: Full `ctest`; commit** `git commit -m "Add instanced non-voxel mesh submission"`
 
-### Task 8: Revision counter and budgeted async remesh (Feature 4)
+### Task 8: Revision counter and budgeted async remesh (Feature 4) — DONE as an opt-in building block (BgfxRenderer does not own chunk meshes, so it is not wired in; revisions are process-wide unique, not per-chunk)
 
 **Files:**
 - Modify: `src/world/Chunk.h` (public after Task 1: `include/world/Chunk.h`), `src/world/Layer.cpp`, `src/renderer/ChunkMesh.{h,cpp}`, `src/renderer/BgfxRenderer.cpp`
