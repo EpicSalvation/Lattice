@@ -451,7 +451,7 @@ The seam between the two is `platform::NativeWindowHandles`, a small struct carr
 
 bgfx is initialized in single-threaded mode (a `bgfx::renderFrame()` call precedes `bgfx::init`), so device and window calls stay on the main thread — required on macOS and simpler everywhere.
 
-**Linux:** X11 is requested explicitly for now (`GLFW_PLATFORM_X11`); native-handle wiring for Wayland is a planned follow-up. On a Wayland session the window runs through XWayland until then.
+**Linux:** the backend is picked at `Window` construction by the pure policy `platform::chooseLinuxBackend` (`include/platform/LinuxBackend.h`): native Wayland when `WAYLAND_DISPLAY` is set and GLFW was built with Wayland, otherwise X11; `LATTICE_FORCE_X11=1` forces X11/XWayland. `nativeHandles()` reports whichever platform GLFW actually initialised (`glfwGetPlatform()`), handing out `wl_surface*`/`wl_display*` plus `wayland = true` for Wayland (bgfx wraps the surface in a `wl_egl_window` itself). The selector is unit-tested. Opening a real window was checked against a headless `sway` compositor (software GL; demo 01 rendered). Known upstream caveat: GLFW 3.4 crashes in `glfwInit` on a Wayland compositor that advertises no `wl_seat` (e.g. `weston --backend=headless`), so use `sway` for headless Wayland testing; real desktops always have a seat. Not yet checked on a real GPU/desktop session.
 
 ### Layer-Aware Rendering
 
