@@ -385,7 +385,8 @@ void register_on_chunk_created(const char* layer_name, ChunkLifecycleFn fn);
 void register_on_chunk_evicted(const char* layer_name, ChunkLifecycleFn fn);
 
 // Per-frame tick and collision primitive
-void register_on_tick(OnTickFn fn);
+HookHandle register_on_tick(OnTickFn fn);        // ABI 4: returns a handle
+void       unregister_on_tick(HookHandle h);      // ABI 4: safe with 0/unknown handles
 BodyMoveResult move_aabb(/* pos, extents, wish_delta, voxel_size */);
 
 // Networking

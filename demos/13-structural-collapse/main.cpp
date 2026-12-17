@@ -484,6 +484,5 @@ int main() {
     for (auto& kv : terrainMeshes) kv.second.destroy();
     for (auto& kv : bedrockMeshes) kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

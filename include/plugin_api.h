@@ -631,6 +631,10 @@ static constexpr AudioEmitterId kInvalidEmitterId = 0;
  */
 using OnTickFn = void(*)(double dt, void* user_data);
 
+/// Opaque id returned by hook registrations that can later be removed.
+/// 0 is never issued and means "invalid". (ABI 4)
+using HookHandle = uint32_t;
+
 /**
  * @brief Move result returned by the plugin ABI's move_aabb.
  *
@@ -1261,11 +1265,21 @@ struct PluginContext {
     // kinematic-body plugin can call it without linking engine internals.
     // -----------------------------------------------------------------------
 
-    /// Register a per-frame tick handler, called once per frame with the elapsed dt.
-    void (*register_on_tick)(
+    /// Register a per-frame tick handler, called once per Engine::update with
+    /// the elapsed dt. Returns a handle for unregister_on_tick (never 0).
+    /// ABI 4: this used to return void; the changed return type is why the ABI
+    /// version was bumped. Hooks are still removed automatically on plugin unload.
+    HookHandle (*register_on_tick)(
         PluginContext* ctx,
         OnTickFn       fn,
         void*          user_data
+    );
+
+    /// Remove a tick handler registered with register_on_tick. Unknown or 0
+    /// handles are ignored, so it is always safe to call (ABI 4).
+    void (*unregister_on_tick)(
+        PluginContext* ctx,
+        HookHandle     handle
     );
 
     /**
@@ -1300,7 +1314,7 @@ struct PluginContext {
 // way. The engine checks a plugin's stamped version at load time and rejects
 // a mismatch with a clear diagnostic rather than risking silent corruption.
 // ---------------------------------------------------------------------------
-static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 3;
+static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 4;  // 4: register_on_tick returns HookHandle; unregister_on_tick added
 
 // ---------------------------------------------------------------------------
 // Plugin entry point

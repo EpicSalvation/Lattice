@@ -702,9 +702,22 @@ PluginContext PluginManager::buildContext() {
     // Per-frame tick + collision primitive (M17 B1, ARCHITECTURE §8)
     // -----------------------------------------------------------------------
 
-    ctx.register_on_tick = [](PluginContext* c, OnTickFn fn, void* ud) {
+    ctx.register_on_tick = [](PluginContext* c, OnTickFn fn, void* ud) -> HookHandle {
         auto* mgr = static_cast<PluginManager*>(c->engine_data);
-        mgr->tickHooks_.push_back({fn, ud, mgr->currentOwner_});
+        const HookHandle h = mgr->nextTickHandle_++;
+        mgr->tickHooks_.push_back({fn, ud, mgr->currentOwner_, h});
+        return h;
+    };
+
+    ctx.unregister_on_tick = [](PluginContext* c, HookHandle h) {
+        auto* mgr = static_cast<PluginManager*>(c->engine_data);
+        // Handles are never reused, so a stale or unknown handle simply matches
+        // nothing. Erasing during Engine::update's iteration would invalidate
+        // it, so tell callers apart: update() iterates a copy (see Engine.cpp).
+        auto& v = mgr->tickHooks_;
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [h](const RegisteredTickHook& t) { return t.handle == h; }),
+                v.end());
     };
 
     ctx.move_aabb = [](PluginContext* c,

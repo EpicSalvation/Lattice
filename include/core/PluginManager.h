@@ -237,9 +237,10 @@ struct RegisteredTexture {
 // ---------------------------------------------------------------------------
 
 struct RegisteredTickHook {
-    OnTickFn fn;
-    void*    user_data;
-    PluginId owner;
+    OnTickFn   fn;
+    void*      user_data;
+    PluginId   owner;
+    HookHandle handle;   // returned to the plugin; key for unregister_on_tick
 };
 
 // Loads plugins from disk and maintains the callback registries that engine
@@ -450,6 +451,7 @@ private:
     std::vector<RegisteredMaterialSound>       materialSounds_;
     std::vector<RegisteredTexture>             textures_;
     std::vector<RegisteredTickHook>            tickHooks_;
+    HookHandle                                 nextTickHandle_ = 1;  // 0 is the invalid handle
 
     World* world_ = nullptr;
 

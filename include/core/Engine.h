@@ -1,10 +1,7 @@
 #pragma once
 
-#include <atomic>
-#include <chrono>
 #include <string>
 #include <memory>
-#include <thread>
 
 #include "WorldCoord.h"
 #include "core/EngineMetrics.h"
@@ -89,14 +86,18 @@ public:
                   const WorldCoord&  maxCorner,
                   const std::string& path);
 
-    void start();
-    void stop();
+    /**
+     * @brief Advance the engine by `dt` seconds. The ONLY way the engine steps.
+     *
+     * The host owns the loop and calls this once per frame from its own thread.
+     * (There used to be Engine::start()/stop(), which ran update() on a hidden
+     * background thread; that raced with hosts that also called update() and
+     * with plugin tick hooks, so it was removed. Frame pacing is the host's
+     * job: vsync via the renderer, or its own sleep.)
+     */
     void update(double dt);
 
-    bool   getIsRunning()      const { return isRunning; }
     double getDeltaTime()      const { return deltaTime; }
-    void   setTargetFrameRate(int fps) { desiredFrameRate = fps; }
-    int    getTargetFrameRate() const { return desiredFrameRate; }
 
     /**
      * @brief Apply a voxel edit through the full engine edit pipeline.
@@ -173,8 +174,6 @@ public:
     float lightAt(const WorldCoord& pos) const;
 
 private:
-    void gameLoop();
-
     std::unique_ptr<EditPipeline> editPipeline_;  // offline edit path; NetworkManager has its own
     PluginManager*        pm_      = nullptr;
     World*                world_   = nullptr;
@@ -186,12 +185,5 @@ private:
     BgfxRenderer*         renderer_  = nullptr;
     DecompositionManager* decompMgr_ = nullptr;
 
-    std::atomic<bool>  isRunning      = false;
-    std::thread        gameLoopThread;
-    int                desiredFrameRate = 60;
-    double             fixedTimeStep    = 0.0;
     double             deltaTime        = 0.0;
-
-    using Clock = std::chrono::high_resolution_clock;
-    Clock::time_point previousTime;
 };

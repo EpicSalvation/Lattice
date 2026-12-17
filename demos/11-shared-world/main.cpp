@@ -321,7 +321,6 @@ layers:
     // GPU init in between would let the attempt time out before the first poll.
 
     Engine engine;
-    engine.start();
     // Note: the NetworkManager is deliberately NOT attached to the Engine here.
     // Engine::tick() would pump it from the engine's own game-loop thread, while
     // this demo (like every demo) owns its frame loop and services nm.update()
@@ -447,6 +446,9 @@ layers:
         float dt = std::chrono::duration<float>(now - prevTime).count();
         prevTime = now;
         if (dt > 0.1f) dt = 0.1f;
+        // The host owns the loop: Engine::update steps plugin tick hooks, network
+        // sync and audio. (Engine::start()'s hidden thread was removed.)
+        engine.update(static_cast<double>(dt));
 
         // ── Chat input line ────────────────────────────────────────────────
         bool curKeyT     = (glfwGetKey(glfwWin, GLFW_KEY_T)         == GLFW_PRESS);
@@ -932,6 +934,5 @@ layers:
     for (auto& kv : backdropMeshes) kv.second.destroy();
     for (auto& kv : terrainMeshes)  kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

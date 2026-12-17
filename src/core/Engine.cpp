@@ -20,16 +20,9 @@
 
 #include <iostream>
 
-Engine::Engine() : isRunning(false) {}
+Engine::Engine() = default;
 
-Engine::~Engine()
-{
-    if (gameLoopThread.joinable())
-    {
-        stop();
-        gameLoopThread.join();
-    }
-}
+Engine::~Engine() = default;
 
 void Engine::init(PluginManager& pm, World& world)
 {
@@ -218,25 +211,6 @@ bool Engine::exportQb(const std::string& layerName,
     return exporter.save(path, *layer, minCorner, maxCorner);
 }
 
-void Engine::start()
-{
-    isRunning = true;
-    gameLoopThread = std::thread(&Engine::gameLoop, this);
-    std::cout << "Engine started." << std::endl;
-}
-
-void Engine::stop()
-{
-    isRunning = false;
-
-    if (gameLoopThread.joinable())
-    {
-        gameLoopThread.join();
-    }
-
-    std::cout << "Engine stopped." << std::endl;
-}
-
 void Engine::update(double dt)
 {
     deltaTime = dt;
@@ -244,7 +218,11 @@ void Engine::update(double dt)
     // plugin simulation (M17 B1). Fires before network sync so body positions
     // are current when position replication runs.
     if (pm_) {
-        for (const auto& hook : pm_->tickHooks())
+        // Iterate a COPY: a hook may call unregister_on_tick (on itself or
+        // another hook) or load a plugin that registers one, which would
+        // invalidate iterators over the live vector.
+        const auto hooks = pm_->tickHooks();
+        for (const auto& hook : hooks)
             hook.fn(dt, hook.user_data);
     }
     // Network update runs after world update and before render (ARCHITECTURE §15).
@@ -267,26 +245,6 @@ float Engine::fluidAmountAt(const WorldCoord& pos) const {
 
 float Engine::lightAt(const WorldCoord& pos) const {
     return lighting_ ? lighting_->brightnessAt(pos) : tuning::lighting::kAmbientBrightness;
-}
-
-void Engine::gameLoop() {
-    fixedTimeStep = 1.0 / desiredFrameRate;
-    double accumulatedTime = 0.0;
-
-    while (isRunning) {
-        auto currentTime = Clock::now();
-        deltaTime = std::chrono::duration<double>(currentTime - previousTime).count();
-        previousTime = currentTime;
-
-        accumulatedTime += deltaTime;
-
-        if (accumulatedTime >= fixedTimeStep) {
-            update(deltaTime);
-            accumulatedTime -= fixedTimeStep;
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
 }
 
 EngineMetrics Engine::getMetrics() const {
