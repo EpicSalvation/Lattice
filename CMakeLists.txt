@@ -22,6 +22,7 @@ set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 # past CI runner limits. Shaders are therefore precompiled and committed
 # (shaders/generated/); the toolchain is built only when explicitly regenerating
 # them. See the "Shaders" section below and docs/ARCHITECTURE.md §9.
+option(LATTICE_BUILD_UI_ADAPTERS "Build the optional ImGui/RmlUi sample adapters (contrib/ui-adapters)" OFF)
 option(VOXEL_BUILD_SHADERS "Build shaderc and recompile shaders from source" OFF)
 if(VOXEL_BUILD_SHADERS)
   set(BGFX_BUILD_TOOLS          ON  CACHE BOOL "" FORCE)
@@ -727,4 +728,10 @@ if(TEST_SOURCES)
       VOXEL_BLOCKBENCH_PLUGIN_PATH="$<TARGET_FILE:blockbench>")
   endif()
   add_test(NAME AllTests COMMAND voxel-engine-tests)
+endif()
+
+# Optional sample UI adapters (ImGui + RmlUi). Off by default so the engine core and a
+# plain build never fetch or link a UI library. See contrib/ui-adapters/CMakeLists.txt.
+if(LATTICE_BUILD_UI_ADAPTERS)
+  add_subdirectory(contrib/ui-adapters)
 endif()
