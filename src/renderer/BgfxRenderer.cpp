@@ -140,6 +140,7 @@ BgfxRenderer::BgfxRenderer()
       atlasSampler(BGFX_INVALID_HANDLE),
       fogColorU(BGFX_INVALID_HANDLE),
       fogParamsU(BGFX_INVALID_HANDLE),
+      clipPlaneU(BGFX_INVALID_HANDLE),
       whiteTex(BGFX_INVALID_HANDLE),
       atlasTex(BGFX_INVALID_HANDLE),
       cameraRot{0.0f, 0.0f, 0.0f},
@@ -214,6 +215,10 @@ void BgfxRenderer::initialize(const platform::NativeWindowHandles& handles,
     // each frame in render() from the `fog` policy member.
     fogColorU  = bgfx::createUniform("u_fogColor",  bgfx::UniformType::Vec4);
     fogParamsU = bgfx::createUniform("u_fogParams", bgfx::UniformType::Vec4);
+    // Clip planes (Task 6): a vec4 ARRAY uniform, one (normal, w) per slot. All-zero
+    // (the default) makes the vertex shader's signed distance 0, so nothing is discarded.
+    clipPlaneU = bgfx::createUniform("u_clipPlane", bgfx::UniformType::Vec4,
+                                     static_cast<uint16_t>(kMaxClipPlanes));
     const uint32_t kWhitePixel = 0xffffffff;
     whiteTex = bgfx::createTexture2D(
         1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
@@ -314,9 +319,14 @@ void BgfxRenderer::render() {
     // un-fogged scene is byte-identical (see shaders/fs_voxel.sc, FogParams).
     const float fogColorVec[4]  = {fog.color.r, fog.color.g, fog.color.b, 0.0f};
     const float fogParamsVec[4] = {fog.near_m, fog.far_m, fog.density, 0.0f};
+    // Clip planes ride the same per-draw rule, so they are re-bound here too. They are
+    // packed relative to THIS frame's camera (floating origin) once, not per draw.
+    const std::array<glm::vec4, kMaxClipPlanes> clipPacked = clipPlanes.pack(cameraPos);
     auto bindFog = [&]() {
         if (bgfx::isValid(fogColorU))  bgfx::setUniform(fogColorU,  fogColorVec);
         if (bgfx::isValid(fogParamsU)) bgfx::setUniform(fogParamsU, fogParamsVec);
+        if (bgfx::isValid(clipPlaneU))
+            bgfx::setUniform(clipPlaneU, clipPacked.data(), static_cast<uint16_t>(kMaxClipPlanes));
     };
 
     // Procedural sky (M17). When enabled, paint the background from a
@@ -366,6 +376,10 @@ void BgfxRenderer::render() {
             bgfx::setTexture(0, atlasSampler, atlas);
         if (bgfx::isValid(fogColorU))  bgfx::setUniform(fogColorU,  noFog);
         if (bgfx::isValid(fogParamsU)) bgfx::setUniform(fogParamsU, noFog);
+        // The sky is a camera-centred dome; a cutaway plane must never slice it.
+        const float noClip[4 * kMaxClipPlanes] = {};
+        if (bgfx::isValid(clipPlaneU))
+            bgfx::setUniform(clipPlaneU, noClip, static_cast<uint16_t>(kMaxClipPlanes));
         bgfx::submit(0, program);
     }
 
@@ -658,6 +672,10 @@ void BgfxRenderer::setFog(const FogParams& f) {
     fog = f;
 }
 
+void BgfxRenderer::setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) {
+    clipPlanes.set(slot, pointOnPlane, normal);  // out-of-range slots are ignored by the set
+}
+
 void BgfxRenderer::setSky(const SkyParams& s) {
     sky = s;
 }
@@ -681,6 +699,7 @@ void BgfxRenderer::cleanup() {
     if (bgfx::isValid(atlasSampler)) { bgfx::destroy(atlasSampler); atlasSampler = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(fogColorU))    { bgfx::destroy(fogColorU);    fogColorU    = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(fogParamsU))   { bgfx::destroy(fogParamsU);   fogParamsU   = BGFX_INVALID_HANDLE; }
+    if (bgfx::isValid(clipPlaneU))   { bgfx::destroy(clipPlaneU);   clipPlaneU   = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(whiteTex))     { bgfx::destroy(whiteTex);     whiteTex     = BGFX_INVALID_HANDLE; }
     atlasTex = BGFX_INVALID_HANDLE;
 }

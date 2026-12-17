@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WorldCoord.h"
+#include "renderer/ClipPlane.h"
 #include "renderer/Fog.h"
 #include "renderer/Sky.h"
 #include "renderer/Overlay.h"
@@ -66,6 +67,21 @@ public:
      * implementation may leave this a no-op.
      */
     virtual void setFog(const FogParams& fog) { (void)fog; }
+
+    /**
+     * @brief Define a world-space clip plane for cutaway views (Task 6; see ClipPlane.h).
+     *
+     * Geometry on the negative side of the plane (opposite `normal`) is discarded;
+     * the positive side is kept. `slot` is in [0, kMaxClipPlanes); out-of-range slots
+     * are ignored. A zero `normal` disables the slot, which is also the default for
+     * every slot, so a game that never calls this renders exactly as before.
+     * `pointOnPlane` is a full-precision WorldCoord (floating origin is handled
+     * internally). Applies to chunk, macro-voxel and highlight geometry, not the sky
+     * or the 2D overlays. A backend without clipping may leave this a no-op.
+     */
+    virtual void setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) {
+        (void)slot; (void)pointOnPlane; (void)normal;
+    }
 
     /**
      * @brief Set the background (clear) color the framebuffer is cleared to each frame.

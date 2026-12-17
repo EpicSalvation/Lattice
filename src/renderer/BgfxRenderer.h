@@ -60,6 +60,7 @@ public:
     void setCameraRotation(float pitch, float yaw, float roll) override;
     void setCameraUp(const glm::vec3& worldUp) override;
     void setFog(const FogParams& fog) override;
+    void setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) override;
     void setClearColor(const glm::vec3& rgb) override;
     void setSky(const SkyParams& sky) override;
     void cleanup() override;
@@ -171,6 +172,8 @@ private:
     bgfx::UniformHandle       atlasSampler;  // s_atlas: the fragment shader's texture sampler
     bgfx::UniformHandle       fogColorU;     // u_fogColor: rgb of the distance-obscurance fog
     bgfx::UniformHandle       fogParamsU;    // u_fogParams: (near, far, density, 0)
+    bgfx::UniformHandle       clipPlaneU;    // u_clipPlane[kMaxClipPlanes]: camera-local (n, w) per plane
+    ClipPlaneSet              clipPlanes;    // CPU-side slots; packed relative to the camera each frame
     bgfx::TextureHandle       whiteTex;      // built-in 1×1 white tile (default atlas; engine-owned)
     bgfx::TextureHandle       atlasTex;      // currently bound atlas; defaults to whiteTex (not owned)
     std::vector<std::string>  hudLines;  // top-left debug-text overlay

@@ -1,4 +1,4 @@
-$input v_color0, v_texcoord0, v_texcoord1, v_fogdist
+$input v_color0, v_texcoord0, v_texcoord1, v_fogdist, v_clipdist
 
 // Voxel fragment shader: wrap the tile-local UV into the bound tile's atlas
 // sub-rect and modulate by the interpolated vertex color (which carries the
@@ -33,6 +33,12 @@ uniform vec4 u_fogParams;  // x = near (m), y = far (m), z = density [0,1], w un
 
 void main()
 {
+	// Clip planes (Task 6): v_clipdist holds the signed distance to each plane,
+	// positive on the kept side. Any negative component means the fragment is cut away.
+	// (min() rather than any(lessThan()) to stay portable across all shaderc profiles.)
+	if (min(min(v_clipdist.x, v_clipdist.y), min(v_clipdist.z, v_clipdist.w)) < 0.0)
+		discard;
+
 	vec2 base = v_texcoord1.xy;                 // tile u0,v0 in the atlas
 	vec2 size = v_texcoord1.zw - v_texcoord1.xy;// tile width,height in the atlas
 	vec2 uv   = base + fract(v_texcoord0) * size;
