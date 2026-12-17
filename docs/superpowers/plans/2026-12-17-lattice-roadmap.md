@@ -209,7 +209,7 @@
 - [ ] **Step 4: Neighbor policy:** enqueue neighbors only when a translucent face lies on the shared border (pure helper `bool borderHasTranslucent(const Chunk&, Face)` with its own test).
 - [ ] **Step 5: Full `ctest`; compare `bench/` chunk-mesh numbers before/after in the commit message; commit** `git commit -m "Revision-driven budgeted async remesh"`
 
-### Task 9: Macro re-aggregation hook (Feature 6)
+### Task 9: Macro re-aggregation hook (Feature 6) — DONE (contiguous `fine_voxels` + `fine_per_axis` instead of `const Voxel* const*`; output pre-filled with the default)
 
 **Files:**
 - Modify: `include/plugin_api.h` (ABI already bumped in Task 4; this adds a registration function at the end of `PluginContext`, so no further bump if both ship in one release), `src/core/PluginManager.{h,cpp}`, `src/world/DecompositionManager.cpp` (`reatomize`, ~line 411-445)

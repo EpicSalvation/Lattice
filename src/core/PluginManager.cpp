@@ -137,6 +137,7 @@ PluginId PluginManager::loadPlugin(const std::string& path) {
         eraseOwned(materialSounds_,     id);
         eraseOwned(textures_,           id);
         eraseOwned(tickHooks_,         id);
+        eraseOwned(macroReaggregateHooks_, id);
         platformDlClose(handle);
         return kInvalidPluginId;
     }
@@ -204,6 +205,7 @@ PluginId PluginManager::wireInPlugin(VoxelPluginInitFn* initFn) {
         eraseOwned(materialSounds_,     id);
         eraseOwned(textures_,           id);
         eraseOwned(tickHooks_,         id);
+        eraseOwned(macroReaggregateHooks_, id);
         return kInvalidPluginId;
     }
     loaded_.push_back({id, nullptr});
@@ -245,6 +247,7 @@ bool PluginManager::unloadPlugin(PluginId id) {
     eraseOwned(materialSounds_,       id);
     eraseOwned(textures_,             id);
     eraseOwned(tickHooks_,           id);
+    eraseOwned(macroReaggregateHooks_, id);
 
     // Stop any live emitters the plugin created before its code is unloaded
     // (ARCHITECTURE §16 — no emitter must dangle past its owning library handle).
@@ -718,6 +721,11 @@ PluginContext PluginManager::buildContext() {
         v.erase(std::remove_if(v.begin(), v.end(),
                                [h](const RegisteredTickHook& t) { return t.handle == h; }),
                 v.end());
+    };
+
+    ctx.register_macro_reaggregate = [](PluginContext* c, MacroReaggregateFn fn, void* ud) {
+        auto* mgr = static_cast<PluginManager*>(c->engine_data);
+        if (fn) mgr->macroReaggregateHooks_.push_back({fn, ud, mgr->currentOwner_});
     };
 
     ctx.move_aabb = [](PluginContext* c,

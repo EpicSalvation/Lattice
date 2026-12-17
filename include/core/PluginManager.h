@@ -236,6 +236,12 @@ struct RegisteredTexture {
 // Per-frame tick registry (M17 B1, ARCHITECTURE §8)
 // ---------------------------------------------------------------------------
 
+struct RegisteredMacroReaggregate {
+    MacroReaggregateFn fn;
+    void*              user_data;
+    PluginId           owner;
+};
+
 struct RegisteredTickHook {
     OnTickFn   fn;
     void*      user_data;
@@ -379,6 +385,7 @@ public:
     const std::vector<RegisteredMaterialSound>&       materialSounds()       const { return materialSounds_; }
     const std::vector<RegisteredTexture>&             textures()             const { return textures_; }
     const std::vector<RegisteredTickHook>&            tickHooks()            const { return tickHooks_; }
+    const std::vector<RegisteredMacroReaggregate>&    macroReaggregateHooks() const { return macroReaggregateHooks_; }
 
     // Keyed material-property lookup. These centralize the registry search that
     // importers, the build menu, and other tooling previously hand-rolled. They
@@ -451,6 +458,7 @@ private:
     std::vector<RegisteredMaterialSound>       materialSounds_;
     std::vector<RegisteredTexture>             textures_;
     std::vector<RegisteredTickHook>            tickHooks_;
+    std::vector<RegisteredMacroReaggregate>    macroReaggregateHooks_;
     HookHandle                                 nextTickHandle_ = 1;  // 0 is the invalid handle
 
     World* world_ = nullptr;

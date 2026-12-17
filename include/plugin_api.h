@@ -530,6 +530,41 @@ using AuthorityPolicyFn = bool(*)(
 );
 
 /**
+ * @brief Compute the coarse voxel a decomposed macro collapses back into (Task 9).
+ *
+ * WHY: when the camera moves away, a decomposed macro voxel is re-atomized: its fine
+ * child voxels are discarded and ONE coarse voxel is written back. By default that is
+ * the macro's original cached value, which ignores everything that changed in the
+ * fine detail. A plugin can register this hook to derive the coarse voxel from the
+ * fine voxels instead (e.g. summarise machines built inside a hub voxel).
+ *
+ * Called before the children are evicted, so they are still intact.
+ *
+ * @param layer_name    the composite layer whose macro is collapsing
+ * @param macro_center  world-space centre of the macro voxel
+ * @param fine_voxels   the macro's footprint sampled from the immediate child layer,
+ *                      fine_per_axis^3 voxels, X fastest then Y then Z; positions in
+ *                      chunks that are not resident read as empty. If the child layer is
+ *                      itself composite, these are its current (possibly coarse) voxels.
+ * @param fine_count    number of entries in fine_voxels (== fine_per_axis^3)
+ * @param fine_per_axis fine voxels per macro edge (parent size / child size, rounded)
+ * @param inout_coarse  PRE-FILLED with the default value the engine would restore, so a
+ *                      hook may change only some fields. Written only if you return true.
+ * @param user_data     opaque pointer supplied at registration
+ * @return true to use *inout_coarse; false to keep the engine's default (any edits to
+ *         *inout_coarse are discarded)
+ */
+using MacroReaggregateFn = bool(*)(
+    const char*  layer_name,
+    WorldCoord   macro_center,
+    const Voxel* fine_voxels,
+    uint32_t     fine_count,
+    int          fine_per_axis,
+    Voxel*       inout_coarse,
+    void*        user_data
+);
+
+/**
  * @brief Called when a layer chunk is created (loaded or generated) or evicted from cache.
  * @param chunk_origin world-space origin of the chunk
  * @param user_data    opaque pointer supplied at registration
@@ -1312,6 +1347,23 @@ struct PluginContext {
         double         delta_x, double delta_y, double delta_z,
         double         gravity_dir_x, double gravity_dir_y, double gravity_dir_z
     );
+
+    /**
+     * @brief Register a macro re-aggregation hook (see MacroReaggregateFn).
+     *
+     * Hooks run in registration order; the first to return true wins and later hooks
+     * are skipped. With none registered (or all declining) the engine restores the
+     * macro's cached original voxel exactly as before. The resulting voxel is written
+     * without marking the chunk dirty: it is derived rendered state, not an edit.
+     * Removed automatically when the plugin unloads.
+     *
+     * Appended at the END of PluginContext so existing field offsets are unchanged.
+     */
+    void (*register_macro_reaggregate)(
+        PluginContext*     ctx,
+        MacroReaggregateFn fn,
+        void*              user_data
+    );
 };
 
 // ---------------------------------------------------------------------------
@@ -1322,7 +1374,7 @@ struct PluginContext {
 // way. The engine checks a plugin's stamped version at load time and rejects
 // a mismatch with a clear diagnostic rather than risking silent corruption.
 // ---------------------------------------------------------------------------
-static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 4;  // 4: register_on_tick returns HookHandle; unregister_on_tick added
+static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 4;  // 4: register_on_tick returns HookHandle; unregister_on_tick; EditOrigin in policies; register_macro_reaggregate
 
 // ---------------------------------------------------------------------------
 // Plugin entry point
