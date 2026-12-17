@@ -64,15 +64,19 @@ struct EditPipelineTest : ::testing::Test {
 };
 
 // ---- policies -----------------------------------------------------------------
-bool allowA(PlayerId, WorldCoord, const Voxel*, void*) { g_log.push_back("A"); return true; }
-bool allowB(PlayerId, WorldCoord, const Voxel*, void*) { g_log.push_back("B"); return true; }
-bool rejectC(PlayerId, WorldCoord, const Voxel*, void*) { g_log.push_back("C"); return false; }
-// Logs the origin of the edit being evaluated; lets a game rule treat simulation
-// edits (collapse, fluid) differently from player edits.
-bool logOrigin(PlayerId, WorldCoord, const Voxel*, void* user) {
-    auto* mgr = static_cast<PluginManager*>(user);
-    g_log.push_back(mgr->currentEditOrigin() == EditOrigin::Player ? "player" : "sim");
+bool allowA(PlayerId, WorldCoord, const Voxel*, EditOrigin, void*) { g_log.push_back("A"); return true; }
+bool allowB(PlayerId, WorldCoord, const Voxel*, EditOrigin, void*) { g_log.push_back("B"); return true; }
+bool rejectC(PlayerId, WorldCoord, const Voxel*, EditOrigin, void*) { g_log.push_back("C"); return false; }
+// Logs the origin the pipeline hands to the policy (ABI 4: passed as an argument,
+// so a game rule needs no engine query and nested edits cannot confuse it).
+bool logOrigin(PlayerId, WorldCoord, const Voxel*, EditOrigin origin, void*) {
+    g_log.push_back(origin == EditOrigin::Player ? "player" : "sim");
     return true;
+}
+// A "build ceiling" game rule: players may not place voxels above y = 10, but the
+// engine's own simulation edits (collapse, fluid) must still go through.
+bool ceilingPlayersOnly(PlayerId, WorldCoord pos, const Voxel*, EditOrigin origin, void*) {
+    return !(origin == EditOrigin::Player && pos.value.y > 10.0);
 }
 
 int initAllowA(PluginContext* c)   { c->register_authority_policy(c, allowA, nullptr); return 0; }
@@ -222,16 +226,26 @@ TEST_F(EditPipelineTest, CommitEditSkipsPoliciesAndNeverBroadcasts) {
 // ---- origin ----------------------------------------------------------------------
 
 TEST_F(EditPipelineTest, PolicyCanTellPlayerEditsFromSimulationEdits) {
-    // The policy asks the PluginManager what kind of edit it is evaluating.
     pm.wireInPlugin([](PluginContext* c) {
-        // user_data carries the manager so the C-style callback can query it.
-        c->register_authority_policy(c, logOrigin, static_cast<PluginManager*>(c->engine_data));
+        c->register_authority_policy(c, logOrigin, nullptr);
         return 0;
     });
     EditPipeline pipe(world, pm);
     pipe.apply(kResident, mat(2), kLocalPlayer, EditOrigin::Player);
     pipe.apply(kResident, mat(3), kLocalPlayer, EditOrigin::Simulation);
     EXPECT_EQ((std::vector<std::string>{"player", "sim"}), g_log);
+}
+
+TEST_F(EditPipelineTest, CeilingRuleRejectsPlayersButNotSimulation) {
+    pm.wireInPlugin([](PluginContext* c) {
+        c->register_authority_policy(c, ceilingPlayersOnly, nullptr);
+        return 0;
+    });
+    EditPipeline pipe(world, pm);
+    const WorldCoord high(1.5, 12.5, 1.5);   // chunk {0,1,0}; make it resident
+    world.loadChunk(ChunkCoord{0, 1, 0}, nullptr);
+    EXPECT_FALSE(pipe.apply(high, mat(2), kLocalPlayer, EditOrigin::Player));
+    EXPECT_TRUE(pipe.apply(high, mat(2), kLocalPlayer, EditOrigin::Simulation));
 }
 
 TEST_F(EditPipelineTest, OriginIsRestoredAfterNestedApply) {

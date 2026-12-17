@@ -880,7 +880,7 @@ Decomposition events do not need to be synchronized. A remote player triggering 
 
 The policy → `on_edit_received` → commit → `on_voxel_modified` → broadcast sequence lives in `EditPipeline` (`include/core/EditPipeline.h`), which depends only on `World` and `PluginManager` (§13) and is owned by `Engine` (offline) or embedded in `NetworkManager` (multiplayer). `NetworkManager` supplies just two callbacks: a client router (forward the intent) and a broadcast (announce a committed edit). Rules worth knowing:
 
-- **Authority policies stack.** Every `register_authority_policy` call appends; policies run in registration order and the first `false` rejects. Previously the last registration silently replaced the rest.
+- **Authority policies stack.** Every `register_authority_policy` call appends; policies run in registration order and the first `false` rejects. Previously the last registration silently replaced the rest. As of ABI 4 each policy also receives the edit's `EditOrigin` (`Player` vs `Simulation`) as an argument, so a game rule can reject player edits without blocking plugin-driven collapse or fluid edits.
 - **`on_edit_received` stays single-handler.** Combining several handlers' `Transform` results has no unambiguous order.
 - **A failed write is a failed edit.** If the target chunk is not resident, `World::setVoxel` fails; no hook fires and nothing is broadcast, and `apply`/`Engine::applyEdit` return `false`.
 - **Clients commit via `commitEdit`**, which skips policies (the authority already ran them) and never re-broadcasts.

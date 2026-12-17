@@ -10,6 +10,7 @@
  */
 
 #include "WorldCoord.h"
+#include "core/EditOrigin.h"   // EditOrigin: passed to authority policies (ABI 4)
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -512,6 +513,11 @@ using InterestFilterFn = bool(*)(
  * @param peer_id        proposing peer
  * @param position       world-space position of the edit
  * @param proposed_voxel the proposed voxel value
+ * @param origin         EditOrigin::Player for an intentional player edit, or
+ *                       EditOrigin::Simulation for an edit a plugin wrote through
+ *                       apply_edit (structural collapse, fluid flow, debris).
+ *                       Game rules like a build ceiling should normally reject
+ *                       only Player edits. (Added in ABI 4.)
  * @param user_data      opaque pointer supplied at registration
  * @return true to forward the edit, false to reject it
  */
@@ -519,6 +525,7 @@ using AuthorityPolicyFn = bool(*)(
     PlayerId     peer_id,
     WorldCoord   position,
     const Voxel* proposed_voxel,
+    EditOrigin   origin,
     void*        user_data
 );
 
@@ -1012,8 +1019,9 @@ struct PluginContext {
      * Policies STACK: every registered policy runs in registration order and the
      * first one to return false rejects the edit. (Earlier versions kept only the
      * last registration; plugins relying on that overwrite should be reviewed.)
-     * A policy is removed when its owning plugin unloads. Note that edits written by
-     * plugins through apply_edit pass through policies too, so game rules must not
+     * A policy is removed when its owning plugin unloads. Edits written by
+     * plugins through apply_edit pass through policies too, tagged
+     * EditOrigin::Simulation; check the `origin` argument so game rules do not
      * reject the engine's own structural/fluid edits unless that is intended.
      */
     void (*register_authority_policy)(

@@ -35,7 +35,7 @@ bool EditPipeline::apply(WorldCoord pos, const Voxel& voxel, PlayerId source, Ed
     // that unloads a plugin cannot invalidate the iteration.
     const auto policies = pm_->authorityPolicies();
     for (const auto& policy : policies) {
-        if (policy.fn && !policy.fn(source, pos, &voxel, policy.user_data))
+        if (policy.fn && !policy.fn(source, pos, &voxel, origin, policy.user_data))
             return false;  // silent rejection, as before
     }
 
