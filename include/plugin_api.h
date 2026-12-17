@@ -433,8 +433,10 @@ using OnThermalEventFn = void(*)(
  * The handler returns Apply, Discard, or Transform. On Transform it writes the
  * substituted voxel to *out_voxel; on Apply/Discard out_voxel is ignored. The
  * default built-in returns Apply (last-write-wins). Must be called from the
- * single edit-application choke point (NetworkManager::applyEdit) so every
- * edit, local or remote, passes through.
+ * single edit-application choke point (EditPipeline::apply) so every
+ * edit, local or remote, passes through. Only ONE handler is active (registering
+ * again overwrites): combining several handlers' Transform results has no
+ * unambiguous order, unlike authority policies, which stack.
  * @param proposing_player peer proposing the edit
  * @param position         world-space position of the edit
  * @param proposed_voxel   the proposed voxel value
@@ -501,11 +503,12 @@ using InterestFilterFn = bool(*)(
 );
 
 /**
- * @brief Called by NetworkManager to validate edit intents before they reach on_edit_received.
+ * @brief Called by the EditPipeline to validate edits before they reach on_edit_received.
  *
  * Returns true to forward, false to reject without notifying the authority.
- * When no policy is registered the engine defaults to built-in server
- * authority (all edits forwarded).
+ * Multiple policies may be registered; they all run, in registration order, and the
+ * first false rejects. When none is registered the engine defaults to built-in
+ * server authority (all edits forwarded).
  * @param peer_id        proposing peer
  * @param position       world-space position of the edit
  * @param proposed_voxel the proposed voxel value
@@ -1001,9 +1004,13 @@ struct PluginContext {
      * @brief Register an authority-policy validator.
      *
      * Called for each incoming edit intent before it reaches on_edit_received.
-     * Returning false rejects the edit without informing the authority. Only
-     * one policy may be active; re-registering overwrites with a logged
-     * warning.
+     * Returning false rejects the edit without informing the authority.
+     * Policies STACK: every registered policy runs in registration order and the
+     * first one to return false rejects the edit. (Earlier versions kept only the
+     * last registration; plugins relying on that overwrite should be reviewed.)
+     * A policy is removed when its owning plugin unloads. Note that edits written by
+     * plugins through apply_edit pass through policies too, so game rules must not
+     * reject the engine's own structural/fluid edits unless that is intended.
      */
     void (*register_authority_policy)(
         PluginContext*    ctx,
@@ -1120,16 +1127,19 @@ struct PluginContext {
      * @brief Apply a voxel edit through the engine's single edit choke point.
      *
      * The same path every player and replicated network edit takes
-     * (NetworkManager::applyEdit → World::setVoxel → on_voxel_modified). This
+     * (EditPipeline::apply → World::setVoxel → on_voxel_modified). This
      * is the *public edit path* a structural-response plugin uses to act on an
      * on_structural_event: because the write returns through
      * on_voxel_modified, the structural pass re-dirties the parent macro and
      * the cascade feedback loop closes without any in-engine collapse routine
      * (§7). pos is a WorldCoord at the terminal layer; voxel is copied (need
      * not outlive the call) — pass an empty voxel to clear.
-     * @note Fail-soft: a no-op when no edit handler is installed (no
-     * NetworkManager attached), so a plugin that calls it in a non-networked
-     * host does nothing rather than crashing.
+     * @note Works in a single-player host: Engine::init installs an edit handler
+     * backed by the engine's EditPipeline, so no NetworkManager is required. It is
+     * a fail-soft no-op only for a bare PluginManager with no Engine attached. The
+     * edit is tagged EditOrigin::Simulation and still passes through authority
+     * policies, so a game rule that rejects building (e.g. a height ceiling) will
+     * also reject this plugin's collapse edits unless the policy checks the origin.
      */
     void (*apply_edit)(
         PluginContext* ctx,

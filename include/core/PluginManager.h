@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "plugin_api.h"
+#include "core/EditOrigin.h"
 #include "world/Recipe.h"  // Recipe value type (deep-copied from RecipeDesc at registration)
 
 // Forward declarations: PluginManager.h must not include audio/ headers because
@@ -285,16 +286,27 @@ public:
     }
 
     // World-edit routing (M13). PluginManager stores the handler only; the actual
-    // write is performed by NetworkManager, which installs it during init so that
-    // a plugin's ctx.apply_edit reaches the single edit choke point
-    // (NetworkManager::applyEdit → World::setVoxel → on_voxel_modified). A null fn
-    // (the default) makes ctx.apply_edit a silent no-op — a host with no
-    // NetworkManager attached gets the engine-never-writes behaviour by default.
+    // write is performed by the EditPipeline (core/EditPipeline.h), which Engine::init
+    // (offline) or NetworkManager::init (multiplayer) wires in so that a plugin's
+    // ctx.apply_edit reaches the single edit choke point
+    // (EditPipeline::apply → World::setVoxel → on_voxel_modified). A null fn (a bare
+    // PluginManager with no Engine/NetworkManager) still makes ctx.apply_edit a
+    // silent no-op — the engine-never-writes default for headless registry use.
     using EditApplyFn = void(*)(WorldCoord pos, const Voxel* voxel, void* user);
     void setEditHandler(EditApplyFn fn, void* user) {
         editApplyFn_   = fn;
         editApplyUser_ = user;
     }
+    bool hasEditHandler() const { return editApplyFn_ != nullptr; }
+
+    // Origin of the edit currently moving through the EditPipeline (Player when idle).
+    // Authority policies and hooks read it to tell player edits from simulation edits
+    // (see core/EditOrigin.h). It is written ONLY by EditPipeline, via an RAII scope
+    // that restores the previous value so nested edits (cascades) stay correct.
+    // Plugins cannot read it through the C ABI yet; exposing it to plugins is part of
+    // the next ABI bump (roadmap Task 4).
+    EditOrigin currentEditOrigin() const { return currentEditOrigin_; }
+    void       setCurrentEditOrigin(EditOrigin o) { currentEditOrigin_ = o; }
 
     // Register an engine-owned on_voxel_modified hook (owner kBuiltinOwnerId, so it
     // is never torn down by a plugin unload). Used by the structural PhysicsSystem
@@ -463,8 +475,9 @@ private:
 
     NetworkSendFn        netSendFn_    = nullptr;  // installed by NetworkManager::init
     void*                netSendUser_  = nullptr;
-    EditApplyFn          editApplyFn_  = nullptr;  // installed by NetworkManager::init
+    EditApplyFn          editApplyFn_  = nullptr;  // installed by Engine::init / NetworkManager::init
     void*                editApplyUser_= nullptr;
+    EditOrigin           currentEditOrigin_ = EditOrigin::Player;  // see currentEditOrigin()
     audio::AudioManager*     audioManager_   = nullptr;  // installed by AudioManager after init
     texture::TextureManager* textureManager_ = nullptr;  // installed by TextureManager after init
 };

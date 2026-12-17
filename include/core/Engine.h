@@ -3,12 +3,15 @@
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <memory>
 #include <thread>
 
 #include "WorldCoord.h"
 #include "core/EngineMetrics.h"
+#include "plugin_api.h"  // PlayerId, kLocalPlayer, Voxel (for applyEdit)
 
 class BgfxRenderer;
+class EditPipeline;
 class DecompositionManager;
 class PluginManager;
 class World;
@@ -96,6 +99,19 @@ public:
     int    getTargetFrameRate() const { return desiredFrameRate; }
 
     /**
+     * @brief Apply a voxel edit through the full engine edit pipeline.
+     *
+     * Runs authority policies, on_edit_received, the world write and
+     * on_voxel_modified (see core/EditPipeline.h). With a NetworkManager attached the
+     * edit is routed through it (client: forwarded to the server; authority:
+     * broadcast after commit); otherwise it is applied locally. This is the player-edit
+     * entry point; plugin writes via ctx.apply_edit take the same pipeline as
+     * Simulation-origin edits. Returns true if committed or forwarded, false if
+     * rejected or the target chunk is not resident. Requires init().
+     */
+    bool applyEdit(WorldCoord pos, const Voxel& voxel, PlayerId source = kLocalPlayer);
+
+    /**
      * @brief Attach a NetworkManager to receive per-tick updates.
      *
      * Null (the default) disables networking; existing single-player demos
@@ -159,6 +175,7 @@ public:
 private:
     void gameLoop();
 
+    std::unique_ptr<EditPipeline> editPipeline_;  // offline edit path; NetworkManager has its own
     PluginManager*        pm_      = nullptr;
     World*                world_   = nullptr;
     net::NetworkManager*  nm_      = nullptr;

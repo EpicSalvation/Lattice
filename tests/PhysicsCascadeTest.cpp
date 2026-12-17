@@ -5,7 +5,7 @@
 //     event, but with no response plugin loaded leaves the world byte-identical
 //     (the engine never moves a voxel — "no structural plugin ⇒ no cave-ins").
 //   - With a crumble-style response wired in, the cascade closes through the
-//     public edit path (ctx.apply_edit → NetworkManager::applyEdit →
+//     public edit path (ctx.apply_edit → EditPipeline::apply →
 //     on_voxel_modified → re-dirty → next tick) and TERMINATES once the structure
 //     is stable — no recursive in-engine collapse routine.
 //

@@ -534,10 +534,13 @@ PluginContext PluginManager::buildContext() {
     };
 
     ctx.register_authority_policy = [](PluginContext* c, AuthorityPolicyFn fn, void* ud) {
+        // Policies STACK: each registration is appended and the EditPipeline runs them
+        // in registration order, rejecting on the first false. This used to clear the
+        // list ("only one may be active"), which meant a game-rule plugin silently
+        // erased a multiplayer-authority plugin (or vice versa). Per-owner cleanup on
+        // unload already handled lists, so stacking needs no other change. A plugin
+        // that registers the same policy twice now gets it evaluated twice.
         auto* mgr = static_cast<PluginManager*>(c->engine_data);
-        if (!mgr->authorityPolicies_.empty())
-            std::cerr << "[PluginManager] Warning: authority_policy already registered; overwriting.\n";
-        mgr->authorityPolicies_.clear();
         mgr->authorityPolicies_.push_back({fn, ud, mgr->currentOwner_});
     };
 
@@ -675,10 +678,10 @@ PluginContext PluginManager::buildContext() {
     };
 
     ctx.apply_edit = [](PluginContext* c, WorldCoord pos, const Voxel* voxel) {
-        // Routed to the engine's single edit choke point by NetworkManager (M13);
-        // PluginManager stores the handler only. With no handler installed (no
-        // NetworkManager attached) the edit is a silent no-op — the structural
-        // response then writes nothing, which is the engine-never-writes default.
+        // Routed to the engine's single edit choke point (EditPipeline, installed by
+        // Engine::init or NetworkManager::init); PluginManager stores the handler only.
+        // With no handler installed (a bare PluginManager) the edit is a silent
+        // no-op. Edits arriving here are Simulation-origin (see core/EditOrigin.h).
         auto* mgr = static_cast<PluginManager*>(c->engine_data);
         if (mgr->editApplyFn_ && voxel)
             mgr->editApplyFn_(pos, voxel, mgr->editApplyUser_);

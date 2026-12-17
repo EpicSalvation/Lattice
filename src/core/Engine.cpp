@@ -1,4 +1,5 @@
 #include "core/Engine.h"
+#include "core/EditPipeline.h"
 #include "core/EngineId.h"
 #include "Logger.h"
 #include "core/PluginManager.h"
@@ -42,6 +43,31 @@ void Engine::init(PluginManager& pm, World& world)
     pm.setWorld(&world);
     pm.registerBuiltinHandlers();
     pm.registerBuiltinNoise();  // value/fbm/ridged/worley floor (architecture.md §6)
+
+    // Own an EditPipeline for the offline (no-NetworkManager) case, so ctx.apply_edit
+    // works without networking instead of being a silent no-op. Only install the
+    // plugin edit handler if nobody has: a NetworkManager that initialised first
+    // already wired a more capable pipeline (client routing + broadcast) and must
+    // not be replaced. If a NetworkManager initialises later it overrides this one.
+    editPipeline_ = std::make_unique<EditPipeline>(world, pm);
+    if (!pm.hasEditHandler()) {
+        pm.setEditHandler(
+            [](WorldCoord pos, const Voxel* v, void* user) {
+                auto* self = static_cast<Engine*>(user);
+                if (v && self->editPipeline_)
+                    self->editPipeline_->apply(pos, *v, kLocalPlayer, EditOrigin::Simulation);
+            },
+            this);
+    }
+}
+
+bool Engine::applyEdit(WorldCoord pos, const Voxel& voxel, PlayerId source)
+{
+    // Prefer the NetworkManager's pipeline when one is attached: it carries the
+    // client-router and broadcast halves this process needs in a multiplayer session.
+    if (nm_) return nm_->applyEdit(source, pos, voxel);
+    if (!editPipeline_) return false;  // init() not called
+    return editPipeline_->apply(pos, voxel, source, EditOrigin::Player);
 }
 
 bool Engine::importVox(const std::string& path,

@@ -416,7 +416,7 @@ This is the complete hook surface as of 1.0. See `include/plugin_api.h` for exac
 
 **Fluid and thermal events.** `register_on_fluid_event` / `register_on_thermal_event` fire when an engine-owned field overlay crosses a reporting threshold (§17) — a fluid cell reaches saturation, a thermal cell crosses a configured temperature. Each takes a flat-POD payload (`OnFluidEventFn(const FluidEvent*, void*)` / `OnThermalEventFn(const ThermalFieldEvent*, void*)`) carrying the cell coord and the field value at the crossing, following the same append-only, no-`std::` ABI rule as `StructuralEvent`. As with structural events the engine only *detects and reports*: it writes its own overlays but never a voxel. The **mandatory `flow` response plugin** turns a `FluidEvent` into real fluid geometry via the public edit path below — with no fluid plugin loaded, fluid simulates as a field but never becomes a voxel (the legitimate "no fluid geometry" config). `register_heat_source` / `register_fluid_source` are the inbound direction: plugin-registered emitters the engine injects into the overlays each tick, owner-tracked and torn down on unload like every other registry.
 
-**The public edit path.** A structural-response plugin acts on an event through `ctx.apply_edit(ctx, WorldCoord, const Voxel*)` — the *public edit path*. It routes to the engine's single edit choke point (`NetworkManager::applyEdit` → `World::setVoxel` → `on_voxel_modified`), the same path every player and replicated network edit takes, so a plugin edit is indistinguishable from a player edit and re-enters detection through `on_voxel_modified`. This is what closes the cascade as a **feedback loop** rather than a recursive engine routine (§7): `PhysicsSystem` fires events → the plugin edits via `apply_edit` → the macro re-dirties → the next end-of-frame `PhysicsSystem::tick` re-evaluates the next ring, terminating at an anchor. `PluginManager` stores the handler only; `NetworkManager::init` installs it (mirroring `send_network_message`). With no edit handler installed (a host with no `NetworkManager`), `apply_edit` is a fail-soft no-op — reinforcing the engine-never-writes default. `PropagationSystem` itself observes edits at the choke point by riding an *engine-owned* `on_voxel_modified` hook (`PluginManager::registerEngineVoxelModifiedHook`, owner `kBuiltinOwnerId`, registered by `PhysicsSystem`), so detection sees every committed edit without `NetworkManager` ever depending on the simulation tier (§13).
+**The public edit path.** A structural-response plugin acts on an event through `ctx.apply_edit(ctx, WorldCoord, const Voxel*)` — the *public edit path*. It routes to the engine's single edit choke point (`EditPipeline::apply` → `World::setVoxel` → `on_voxel_modified`), the same pipeline every player and replicated network edit takes, so a plugin edit re-enters detection through `on_voxel_modified` exactly as a player edit does. It is tagged `EditOrigin::Simulation` (player edits are `EditOrigin::Player`) so an authority policy can tell a collapse from a block placement via `PluginManager::currentEditOrigin()`. This is what closes the cascade as a **feedback loop** rather than a recursive engine routine (§7): `PhysicsSystem` fires events → the plugin edits via `apply_edit` → the macro re-dirties → the next end-of-frame `PhysicsSystem::tick` re-evaluates the next ring, terminating at an anchor. `PluginManager` stores the handler only; `Engine::init` installs one backed by an engine-owned `EditPipeline`, and `NetworkManager::init` replaces it with its own network-aware pipeline when present — so `apply_edit` works in a single-player host with no `NetworkManager` (it used to be a silent no-op). Only a bare `PluginManager` with neither attached keeps the fail-soft no-op. `PropagationSystem` itself observes edits at the choke point by riding an *engine-owned* `on_voxel_modified` hook (`PluginManager::registerEngineVoxelModifiedHook`, owner `kBuiltinOwnerId`, registered by `PhysicsSystem`), so detection sees every committed edit without `NetworkManager` ever depending on the simulation tier (§13).
 
 ### Plugin Load Order
 
@@ -724,6 +724,11 @@ DecompositionWorker
     └── depends on: recipe data, feature generator registry, WorldCoord
     └── must NOT depend on: Renderer, PhysicsSystem, IO
 
+EditPipeline (include/core/EditPipeline.h)
+    └── depends on: World, PluginManager
+    └── used by: Engine (offline path), NetworkManager (adds client router + broadcast)
+    └── must NOT depend on: NetworkManager, Renderer, PhysicsSystem, IO
+
 PropagationSystem
     └── depends on: World (read voxel properties + residency)
     └── reports unstable macros to: PhysicsSystem
@@ -869,6 +874,17 @@ Decomposition events do not need to be synchronized. A remote player triggering 
 **Plugin escape hatch:** the `on_edit_received` hook fires at the authority node *before* an edit is committed. The default implementation returns "apply and broadcast." A developer who needs CRDT, operational transforms, or any other policy registers their own handler. The engine defers to it entirely.
 
 **The authority's edit-application path must be a single choke point.** All edits — regardless of origin — become real through one code path that calls `on_edit_received` before committing. If edits can bypass this path, the escape hatch does not work. This is the same rule as `on_voxel_modified`: one place where voxels change, one hook call there.
+
+### The Edit Pipeline
+
+The policy → `on_edit_received` → commit → `on_voxel_modified` → broadcast sequence lives in `EditPipeline` (`include/core/EditPipeline.h`), which depends only on `World` and `PluginManager` (§13) and is owned by `Engine` (offline) or embedded in `NetworkManager` (multiplayer). `NetworkManager` supplies just two callbacks: a client router (forward the intent) and a broadcast (announce a committed edit). Rules worth knowing:
+
+- **Authority policies stack.** Every `register_authority_policy` call appends; policies run in registration order and the first `false` rejects. Previously the last registration silently replaced the rest.
+- **`on_edit_received` stays single-handler.** Combining several handlers' `Transform` results has no unambiguous order.
+- **A failed write is a failed edit.** If the target chunk is not resident, `World::setVoxel` fails; no hook fires and nothing is broadcast, and `apply`/`Engine::applyEdit` return `false`.
+- **Clients commit via `commitEdit`**, which skips policies (the authority already ran them) and never re-broadcasts.
+
+Game rules (build ceiling, bedrock, conduit occupancy) are registered as stacked authority policies; there is deliberately no separate pre-edit filter type.
 
 ### Interest Management
 
