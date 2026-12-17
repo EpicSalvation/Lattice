@@ -38,7 +38,7 @@
 |---|---|---|
 | H1 | Is the game in-tree or out-of-tree? Out-of-tree => Task 1 is first and blocking; in-tree => may slip after Task 3. | Order of Task 1 |
 | H2 | **Both ImGui and RmlUi are supported** (RmlUi for player-facing UI, ImGui for dev/debug tools); the seam is multi-pass and library-agnostic. Nothing to decide except H8. | Nothing |
-| H8 | Do you want the optional sample adapters in `contrib/` (Task 1 Step 9), or will the game repo own them? Also confirm font/asset licensing for the samples (RmlUi needs a font file; FreeType is a dependency). | Task 1 Step 9 only |
+| H8 | **Resolved: yes, ship sample adapters in `contrib/ui-adapters/`** (Task 1 Step 9). Still open: font choice for the RmlUi sample (use an OFL/Apache-licensed font, record it in `THIRD-PARTY-LICENSES.md`); FreeType is a transitive dependency. | Task 1 Step 9 only |
 | H3 | Accept that promoted headers become committed API (stability promise) and the ABI bump to 4 forces recompiling external plugins. | Tasks 1, 4 |
 | H4 | Policy for existing saves: blob seam is additive (no `.vxc` bump). Confirm no `.vxc` change is wanted now. | Task 3 |
 | H5 | Test on a real Wayland session and a real GPU (CI container cannot render). | Task 5 verification, Tasks 6-7 visual checks |
