@@ -9,9 +9,9 @@
 #include <thread>
 #include <vector>
 
-#include "Chunk.h"
-#include "ChunkCoordMath.h"
-#include "ResolvedRecipe.h"
+#include "world/Chunk.h"
+#include "world/ChunkCoordMath.h"
+#include "world/ResolvedRecipe.h"
 #include "plugin_api.h"  // LayerGeneratorFn
 
 // Async on-demand decomposition (M6, docs/ARCHITECTURE.md §4).

@@ -33,12 +33,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Chunk.h"
-#include "ChunkCoordMath.h"
-#include "DecompositionWorker.h"
-#include "LODManager.h"
-#include "MacroVoxel.h"
-#include "Voxel.h"
+#include "world/Chunk.h"
+#include "world/ChunkCoordMath.h"
+#include "world/DecompositionWorker.h"
+#include "world/LODManager.h"
+#include "world/MacroVoxel.h"
+#include "world/Voxel.h"
 #include "core/EngineConfig.h"
 #include "core/Tuning.h"
 

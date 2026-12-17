@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "Recipe.h"
+#include "world/Recipe.h"
 #include "core/PluginManager.h"
 
 // Merge two param sets: `base` as the foundation, `override_params` winning on

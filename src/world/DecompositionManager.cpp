@@ -1,15 +1,15 @@
-#include "DecompositionManager.h"
+#include "world/DecompositionManager.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-#include "Layer.h"
-#include "Recipe.h"
+#include "world/Layer.h"
+#include "world/Recipe.h"
 #include "RecipeResolve.h"
-#include "ResolvedRecipe.h"
-#include "Voxel.h"
-#include "World.h"
+#include "world/ResolvedRecipe.h"
+#include "world/Voxel.h"
+#include "world/World.h"
 #include "core/LayerConfig.h"
 #include "core/PluginManager.h"
 #include "core/Profiler.h"

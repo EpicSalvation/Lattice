@@ -603,8 +603,16 @@ foreach(_fx good badinit nosym badabi)
   endif()
 endforeach()
 
+# Public-API tripwire: compiled against voxel-engine's PUBLIC include dirs only (no
+# src/), so it fails to build if a promoted header regresses to private or leaks
+# bgfx/GLFW/ENet. See tests/public_headers/check.cpp.
+add_library(public-headers-check OBJECT tests/public_headers/check.cpp)
+target_link_libraries(public-headers-check PRIVATE voxel-engine)
+# voxel-engine links bgfx/glfw/enet PRIVATE, so none of their headers reach this target.
+
 file(GLOB_RECURSE TEST_SOURCES tests/*.cpp)
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/fixtures/")
+list(FILTER TEST_SOURCES EXCLUDE REGEX "/public_headers/")  # built by public-headers-check below
 if(TEST_SOURCES)
   # KinematicBodyTest.cpp wires in the kinematic-body plugin directly (via
   # wireInPlugin), so its source is compiled into the test binary so the
@@ -666,6 +674,8 @@ if(TEST_SOURCES)
   target_compile_definitions(voxel-engine-tests PRIVATE
     OVERWORLD_COMPILED_IN TREES_COMPILED_IN VOXELWORLD_COMPILED_IN)
   target_link_libraries(voxel-engine-tests PRIVATE voxel-engine gtest gtest_main)
+  # Building the tests also builds the public-API tripwire, so `ctest` flows catch regressions.
+  add_dependencies(voxel-engine-tests public-headers-check)
   target_include_directories(voxel-engine-tests PRIVATE src)
   # AsteroidFieldTest.cpp checks the body lattice the asteroid-field plugin and
   # the demo share (plugins/asteroid-field/asteroid_field.h, header-only).

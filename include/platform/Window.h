@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/NativeWindowHandles.h"
+#include "platform/InputCapture.h"
 
 #include <string>
 
@@ -36,8 +37,18 @@ public:
 
     GLFWwindow* glfwHandle() const { return window_; }
 
+    /// Event routing for UI overlays. The window forwards GLFW key/char/mouse/scroll
+    /// events here; gameplay that consumes events should only act on those for which
+    /// input().dispatch() returned false. Polling-style gameplay (glfwGetKey) should
+    /// consult wantsMouse()/wantsKeyboard() instead. Note: GLFW permits one callback
+    /// per event kind, so a UI adapter must NOT install its own GLFW callbacks on this
+    /// window; it registers a consumer here instead.
+    InputCapture&       input()       { return input_; }
+    const InputCapture& input() const { return input_; }
+
 private:
-    GLFWwindow* window_ = nullptr;
+    GLFWwindow*  window_ = nullptr;
+    InputCapture input_;
 };
 
 }  // namespace platform

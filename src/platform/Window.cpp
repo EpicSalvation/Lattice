@@ -23,6 +23,35 @@ namespace {
 void glfwErrorCallback(int code, const char* description) {
     std::fprintf(stderr, "[Window] GLFW error %d: %s\n", code, description);
 }
+
+// GLFW callbacks are plain C function pointers, so the owning Window is recovered
+// from the window user pointer set in the constructor. Each handler translates the
+// GLFW event into an InputEvent and offers it to the registered UI consumers; the
+// return value is deliberately dropped here because polling gameplay cannot be
+// intercepted — adapters publish wantsMouse/wantsKeyboard for that case.
+InputCapture* captureOf(GLFWwindow* w) {
+    auto* win = static_cast<Window*>(glfwGetWindowUserPointer(w));
+    return win ? &win->input() : nullptr;
+}
+void onKey(GLFWwindow* w, int key, int, int action, int mods) {
+    if (auto* c = captureOf(w)) { InputEvent e; e.type = InputEventType::Key; e.key = key; e.action = action; e.mods = mods; c->dispatch(e); }
+}
+void onChar(GLFWwindow* w, unsigned int cp) {
+    if (auto* c = captureOf(w)) { InputEvent e; e.type = InputEventType::Char; e.codepoint = cp; c->dispatch(e); }
+}
+void onMouseButton(GLFWwindow* w, int button, int action, int mods) {
+    if (auto* c = captureOf(w)) {
+        InputEvent e; e.type = InputEventType::MouseButton; e.key = button; e.action = action; e.mods = mods;
+        glfwGetCursorPos(w, &e.x, &e.y);  // UI hit-testing needs the position at click time
+        c->dispatch(e);
+    }
+}
+void onCursor(GLFWwindow* w, double x, double y) {
+    if (auto* c = captureOf(w)) { InputEvent e; e.type = InputEventType::MouseMove; e.x = x; e.y = y; c->dispatch(e); }
+}
+void onScroll(GLFWwindow* w, double dx, double dy) {
+    if (auto* c = captureOf(w)) { InputEvent e; e.type = InputEventType::Scroll; e.x = dx; e.y = dy; c->dispatch(e); }
+}
 }  // namespace
 
 Window::Window(int width, int height, const std::string& title) {
@@ -46,6 +75,15 @@ Window::Window(int width, int height, const std::string& title) {
         glfwTerminate();
         throw std::runtime_error("[Window] glfwCreateWindow failed");
     }
+
+    // Route events to UI overlays (see InputCapture.h). Installed after creation so
+    // the user pointer is valid before any callback can fire.
+    glfwSetWindowUserPointer(window_, this);
+    glfwSetKeyCallback(window_, onKey);
+    glfwSetCharCallback(window_, onChar);
+    glfwSetMouseButtonCallback(window_, onMouseButton);
+    glfwSetCursorPosCallback(window_, onCursor);
+    glfwSetScrollCallback(window_, onScroll);
 }
 
 Window::~Window() {

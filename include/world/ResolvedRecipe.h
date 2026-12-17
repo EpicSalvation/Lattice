@@ -6,8 +6,8 @@
 #include <glm/glm.hpp>
 
 #include "plugin_api.h"   // MaterialProperties, NoiseFn, FeatureGeneratorFn, RecipeParam
-#include "Recipe.h"       // RecipeParamValue (owning param storage)
-#include "ChunkCoordMath.h"
+#include "world/Recipe.h"       // RecipeParamValue (owning param storage)
+#include "world/ChunkCoordMath.h"
 
 class Chunk;
 

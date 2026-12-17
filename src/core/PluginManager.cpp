@@ -1,4 +1,4 @@
-#include "PluginManager.h"
+#include "core/PluginManager.h"
 #include "audio/AudioManager.h"
 #include "renderer/Palette.h"
 #include "renderer/MaterialFaces.h"

@@ -2,7 +2,8 @@
 
 #include "renderer/Renderer.h"
 #include "renderer/Frustum.h"
-#include "../world/World.h"
+#include "world/World.h"
+#include "renderer/OverlayRegistry.h"
 #include <bgfx/bgfx.h>
 #include <bx/math.h>
 #include <string>
@@ -51,6 +52,8 @@ public:
     void initialize(const platform::NativeWindowHandles& handles,
                     uint32_t width, uint32_t height) override;
     void render() override;
+    OverlayHandle addOverlayPass(OverlayPass pass) override { return overlays_.add(std::move(pass)); }
+    void removeOverlayPass(OverlayHandle handle) override { overlays_.remove(handle); }
     void drawVoxel(const WorldCoord& position, uint32_t abgr = 0xffffffff) override;
     void setViewport(int width, int height) override;
     void setCameraPosition(const WorldCoord& pos) override;
@@ -196,4 +199,5 @@ private:
     uint32_t                  lastDrawCalls;
     bool                      crosshair;
     bool                      initialized;
+    OverlayRegistry           overlays_;  // UI passes drawn after views 0/1 (see Overlay.h)
 };

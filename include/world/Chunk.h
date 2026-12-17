@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "WorldCoord.h"
-#include "Voxel.h"
+#include "world/Voxel.h"
 
 // Integer coordinate of a chunk in the chunk grid. One unit = one chunk side.
 // World position is recovered via ChunkCoordMath::chunkOrigin.

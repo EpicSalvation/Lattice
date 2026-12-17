@@ -552,6 +552,21 @@ void BgfxRenderer::render() {
     }
     hudCmds.clear();
 
+    // Overlay passes (RmlUi / ImGui / any game UI). They run AFTER the scene views
+    // 0 and 1 have been fully submitted so view ids 2+ sort after them (bgfx
+    // executes views in id order), and BEFORE bgfx::frame() because that call
+    // flushes everything submitted so far. Each pass gets its own sequential view
+    // covering the whole back buffer; scissor/state/programs are the pass's job.
+    overlays_.runAll(static_cast<int>(viewWidth), static_cast<int>(viewHeight),
+        [this](uint16_t viewId) {
+            bgfx::setViewRect(viewId, 0, 0, static_cast<uint16_t>(viewWidth),
+                              static_cast<uint16_t>(viewHeight));
+            // Sequential = draw order is submission order, which UI libraries need
+            // (painter's-algorithm layering); the default depth sorting would
+            // reorder translucent widgets.
+            bgfx::setViewMode(viewId, bgfx::ViewMode::Sequential);
+        });
+
     pendingVoxels.clear();
     pendingChunks.clear();
     pendingHighlights.clear();

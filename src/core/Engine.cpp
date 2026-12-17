@@ -1,7 +1,7 @@
 #include "core/Engine.h"
 #include "core/EngineId.h"
 #include "Logger.h"
-#include "PluginManager.h"
+#include "core/PluginManager.h"
 #include "audio/AudioManager.h"
 #include "io/VoxImporter.h"
 #include "io/VoxExporter.h"

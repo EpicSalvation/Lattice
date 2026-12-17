@@ -3,6 +3,7 @@
 #include "WorldCoord.h"
 #include "renderer/Fog.h"
 #include "renderer/Sky.h"
+#include "renderer/Overlay.h"
 #include "platform/NativeWindowHandles.h"
 
 #include <cstdint>
@@ -90,6 +91,20 @@ public:
      * byte-identically; an implementation may leave this a no-op.
      */
     virtual void setSky(const SkyParams& sky) { (void)sky; }
+
+    /**
+     * @brief Register an overlay pass drawn after the 3D scene (UI seam).
+     *
+     * Lets RmlUi, ImGui, or both draw on top of the scene without the engine
+     * depending on either (see renderer/Overlay.h). Each pass receives its own
+     * bgfx view id (>= kFirstOverlayViewId) in ascending OverlayPass::order, once
+     * per render(), before the frame is presented. Returns 0 if the renderer has no
+     * overlay support (the default) or the pass is rejected.
+     */
+    virtual OverlayHandle addOverlayPass(OverlayPass pass) { (void)pass; return 0; }
+
+    /// Remove a pass registered with addOverlayPass. Unknown handles are ignored.
+    virtual void removeOverlayPass(OverlayHandle handle) { (void)handle; }
 
     virtual void cleanup() = 0;
     virtual void shutdown() = 0;
