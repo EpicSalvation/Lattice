@@ -27,6 +27,9 @@
 // shaders/generated/ so normal builds and CI need no shader toolchain.
 #include <generated/spirv/vs_voxel.sc.bin.h>
 #include <generated/glsl/vs_voxel.sc.bin.h>
+#include <generated/spirv/vs_instanced.sc.bin.h>
+#include <generated/glsl/vs_instanced.sc.bin.h>
+#include <generated/essl/vs_instanced.sc.bin.h>
 #include <generated/essl/vs_voxel.sc.bin.h>
 #include <generated/spirv/fs_voxel.sc.bin.h>
 #include <generated/glsl/fs_voxel.sc.bin.h>
@@ -38,6 +41,36 @@
 #  include <generated/metal/vs_voxel.sc.bin.h>
 #  include <generated/metal/fs_voxel.sc.bin.h>
 #endif
+
+// The instanced vertex shader (Task 7) could not be compiled for Direct3D 11 on the
+// Linux machine that generated the committed binaries (that profile needs Microsoft's
+// HLSL compiler). Rather than break the Windows build, instancing is compiled in only
+// where every backend's bytecode exists; elsewhere createMesh() reports Invalid.
+#if defined(_WIN32)
+#  if __has_include(<generated/dxbc/vs_instanced.sc.bin.h>)
+#    include <generated/dxbc/vs_instanced.sc.bin.h>
+#    define VOXEL_HAS_INSTANCED_SHADER 1
+#  else
+#    define VOXEL_HAS_INSTANCED_SHADER 0
+#  endif
+#elif defined(__APPLE__)
+#  include <generated/metal/vs_instanced.sc.bin.h>
+#  define VOXEL_HAS_INSTANCED_SHADER 1
+#else
+#  define VOXEL_HAS_INSTANCED_SHADER 1
+#endif
+
+#if VOXEL_HAS_INSTANCED_SHADER
+static const bgfx::EmbeddedShader s_instancedShaders[] = {
+    BGFX_EMBEDDED_SHADER(vs_instanced),
+    BGFX_EMBEDDED_SHADER_END()
+};
+#endif
+
+// The public InstancedMeshVertex must be bit-compatible with the GPU vertex so a mesh
+// can be uploaded with one memcpy-style conversion.
+static_assert(sizeof(InstancedMeshVertex) == sizeof(VoxelVertex),
+              "InstancedMeshVertex must match VoxelVertex's 40-byte layout");
 
 static const bgfx::EmbeddedShader s_embeddedShaders[] = {
     BGFX_EMBEDDED_SHADER(vs_voxel),
@@ -141,6 +174,7 @@ BgfxRenderer::BgfxRenderer()
       fogColorU(BGFX_INVALID_HANDLE),
       fogParamsU(BGFX_INVALID_HANDLE),
       clipPlaneU(BGFX_INVALID_HANDLE),
+      instancedProgram_(BGFX_INVALID_HANDLE),
       whiteTex(BGFX_INVALID_HANDLE),
       atlasTex(BGFX_INVALID_HANDLE),
       cameraRot{0.0f, 0.0f, 0.0f},
@@ -174,6 +208,11 @@ void BgfxRenderer::initialize(const platform::NativeWindowHandles& handles,
     init.resolution.width  = viewWidth;
     init.resolution.height = viewHeight;
     init.resolution.reset  = BGFX_RESET_VSYNC;
+    // Instance data (Task 7) is carved out of bgfx's per-frame transient vertex pool,
+    // which defaults to 6 MB (~98,000 64-byte instances per frame, measured). 32 MB
+    // raises that to ~500,000 for a modest fixed memory cost. The pool is shared with
+    // the sky/voxel transient draws, which only benefit.
+    init.limits.maxTransientVbSize = 32u << 20;
 
     init.platformData.nwh = handles.window;
     init.platformData.ndt = handles.display;
@@ -231,6 +270,19 @@ void BgfxRenderer::initialize(const platform::NativeWindowHandles& handles,
     program = bgfx::createProgram(vsh, fsh, true);
     if (!bgfx::isValid(program))
         std::cerr << "[BgfxRenderer] Failed to create shader program\n";
+
+#if VOXEL_HAS_INSTANCED_SHADER
+    // Instanced meshes reuse the voxel fragment shader (atlas + fog + clip planes).
+    // A second fs_voxel handle is created because createProgram(..., true) hands each
+    // program ownership of its shaders; two programs cannot share one handle.
+    {
+        bgfx::ShaderHandle ivs = bgfx::createEmbeddedShader(s_instancedShaders, rendererType, "vs_instanced");
+        bgfx::ShaderHandle ifs = bgfx::createEmbeddedShader(s_embeddedShaders, rendererType, "fs_voxel");
+        instancedProgram_ = bgfx::createProgram(ivs, ifs, true);
+        if (!bgfx::isValid(instancedProgram_))
+            std::cerr << "[BgfxRenderer] Instanced-mesh shader unavailable; createMesh will return Invalid\n";
+    }
+#endif
 
     initialized = true;
 }
@@ -411,6 +463,45 @@ void BgfxRenderer::render() {
             bgfx::submit(0, program);
     }
 
+    // Instanced meshes (Task 7). Instance data buffers are TRANSIENT (valid for this frame
+    // only), which is why submitInstances() only queues and the GPU work happens here.
+    // One mesh may need several draws if the span exceeds what bgfx can hand out at once.
+    if (bgfx::isValid(instancedProgram_)) {
+        constexpr uint16_t kStride = static_cast<uint16_t>(kInstanceStrideFloats * sizeof(float));
+        for (const PendingInstances& batch : pendingInstances_) {
+            const auto it = meshes_.find(static_cast<uint32_t>(batch.mesh));
+            if (it == meshes_.end()) continue;   // destroyed between submit and render
+            // Pack once for the whole span, relative to THIS frame's camera.
+            const std::vector<float> packed = packInstances(batch.instances, cameraPos);
+            const uint32_t total = static_cast<uint32_t>(batch.instances.size());
+            uint32_t done = 0;
+            while (done < total) {
+                const uint32_t n = bgfx::getAvailInstanceDataBuffer(total - done, kStride);
+                if (n == 0) {
+                    if (!warnedInstanceShortage_) {
+                        warnedInstanceShortage_ = true;
+                        std::cerr << "[BgfxRenderer] instance buffer exhausted; dropping "
+                                  << (total - done) << " instances this frame\n";
+                    }
+                    break;
+                }
+                bgfx::InstanceDataBuffer idb;
+                bgfx::allocInstanceDataBuffer(&idb, n, kStride);
+                std::memcpy(idb.data, packed.data() + static_cast<size_t>(done) * kInstanceStrideFloats,
+                            static_cast<size_t>(n) * kStride);
+                bgfx::setState(kOpaqueState);
+                bgfx::setVertexBuffer(0, it->second.vb);
+                bgfx::setIndexBuffer(it->second.ib);
+                bgfx::setInstanceDataBuffer(&idb);
+                if (bgfx::isValid(atlasSampler))
+                    bgfx::setTexture(0, atlasSampler, atlas);
+                bindFog();   // fog + clip planes: re-bound before EVERY draw (see bindFog)
+                bgfx::submit(0, instancedProgram_);
+                done += n;
+            }
+        }
+    }
+
     // View-frustum culling: discard chunks whose bounding sphere lies entirely
     // outside the camera frustum before sorting or submitting them to the GPU.
     Frustum frustum;
@@ -582,6 +673,7 @@ void BgfxRenderer::render() {
         });
 
     pendingVoxels.clear();
+    pendingInstances_.clear();
     pendingChunks.clear();
     pendingHighlights.clear();
     bgfx::frame();
@@ -672,6 +764,41 @@ void BgfxRenderer::setFog(const FogParams& f) {
     fog = f;
 }
 
+MeshHandle BgfxRenderer::createMesh(std::span<const InstancedMeshVertex> vertices,
+                                    std::span<const uint32_t> indices) {
+    if (!initialized || !bgfx::isValid(instancedProgram_)) return MeshHandle::Invalid;
+    // An out-of-range index would make the GPU read past the buffer, so reject it here.
+    if (!isValidMeshData(vertices.size(), indices)) return MeshHandle::Invalid;
+
+    // bgfx::copy: the caller's spans need not outlive this call.
+    const bgfx::VertexBufferHandle vb = bgfx::createVertexBuffer(
+        bgfx::copy(vertices.data(), static_cast<uint32_t>(vertices.size_bytes())), VoxelVertex::layout);
+    const bgfx::IndexBufferHandle ib = bgfx::createIndexBuffer(
+        bgfx::copy(indices.data(), static_cast<uint32_t>(indices.size_bytes())), BGFX_BUFFER_INDEX32);
+    if (!bgfx::isValid(vb) || !bgfx::isValid(ib)) {   // buffer-handle cap hit (see architecture.md)
+        if (bgfx::isValid(vb)) bgfx::destroy(vb);
+        if (bgfx::isValid(ib)) bgfx::destroy(ib);
+        return MeshHandle::Invalid;
+    }
+    const uint32_t id = nextMeshId_++;
+    meshes_[id] = {vb, ib};
+    return static_cast<MeshHandle>(id);
+}
+
+void BgfxRenderer::destroyMesh(MeshHandle mesh) {
+    const auto it = meshes_.find(static_cast<uint32_t>(mesh));
+    if (it == meshes_.end()) return;   // Invalid/unknown: ignore
+    bgfx::destroy(it->second.vb);
+    bgfx::destroy(it->second.ib);
+    meshes_.erase(it);
+}
+
+void BgfxRenderer::submitInstances(MeshHandle mesh, std::span<const InstanceDesc> instances,
+                                   uint32_t /*flags*/) {
+    if (instances.empty() || meshes_.find(static_cast<uint32_t>(mesh)) == meshes_.end()) return;
+    pendingInstances_.push_back({mesh, std::vector<InstanceDesc>(instances.begin(), instances.end())});
+}
+
 void BgfxRenderer::setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) {
     clipPlanes.set(slot, pointOnPlane, normal);  // out-of-range slots are ignored by the set
 }
@@ -693,6 +820,9 @@ void BgfxRenderer::cleanup() {
     if (bgfx::isValid(ibo))     { bgfx::destroy(ibo);     ibo     = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(lineIbo)) { bgfx::destroy(lineIbo); lineIbo = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(skyIbo))  { bgfx::destroy(skyIbo);  skyIbo  = BGFX_INVALID_HANDLE; }
+    for (auto& [id, m] : meshes_) { bgfx::destroy(m.vb); bgfx::destroy(m.ib); }
+    meshes_.clear();
+    if (bgfx::isValid(instancedProgram_)) { bgfx::destroy(instancedProgram_); instancedProgram_ = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(program)) { bgfx::destroy(program); program = BGFX_INVALID_HANDLE; }
     // The engine owns only the sampler uniform and the 1×1 white tile; a content
     // atlas installed via setAtlas() is owned and freed by the texture pipeline.

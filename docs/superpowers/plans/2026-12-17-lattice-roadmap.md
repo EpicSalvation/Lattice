@@ -42,7 +42,7 @@
 | H3 | Accept that promoted headers become committed API (stability promise) and the ABI bump to 4 forces recompiling external plugins. | Tasks 1, 4 |
 | H4 | Policy for existing saves: blob seam is additive (no `.vxc` bump). Confirm no `.vxc` change is wanted now. | Task 3 |
 | H5 | Test on a real Wayland session and a real GPU (CI container cannot render). | Task 5 verification, Tasks 6-7 visual checks |
-| H6 | Supply the first game consumer's instancing needs (mesh sizes, counts, per-instance color/rotation) before Task 6 freezes `InstanceDesc`. | Task 6 |
+| H6 | **Resolved: generic design.** `InstanceDesc` = position (WorldCoord) + rotation (quat) + scale (vec3) + ABGR tint, no game-specific tuning. Per-frame ceiling ~500k instances (transient pool). | Nothing |
 | H7 | Confirm rule for `on_edit_received`: single-handler stays (spec). | Task 2 |
 
 ## Review Focus
@@ -177,7 +177,7 @@
 - [ ] **Step 3: Add `discard` path to the chunk shader (opaque + translucent); regenerate shader binaries** (requires `VOXEL_BUILD_SHADERS=ON`; if shaderc is unavailable in the container, flag as blocked on H5 machine rather than hand-editing binaries).
 - [ ] **Step 4: Full `ctest`; commit** `git commit -m "Add renderer clip planes"`
 
-### Task 7: Instanced meshes (Feature 1) — blocked on H6
+### Task 7: Instanced meshes (Feature 1) — DONE (generic design; reuses fs_voxel; 64-byte instances; vertex type named `InstancedMeshVertex` to avoid clashing with the internal `MeshVertex`)
 
 **Files:**
 - Create: `include/renderer/Instancing.h`, `shaders/vs_instanced.sc`, `shaders/fs_instanced.sc` (match existing shader layout)

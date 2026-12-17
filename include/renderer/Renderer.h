@@ -3,11 +3,13 @@
 #include "WorldCoord.h"
 #include "renderer/ClipPlane.h"
 #include "renderer/Fog.h"
+#include "renderer/Instancing.h"
 #include "renderer/Sky.h"
 #include "renderer/Overlay.h"
 #include "platform/NativeWindowHandles.h"
 
 #include <cstdint>
+#include <span>
 
 /**
  * @brief Abstract renderer interface.
@@ -67,6 +69,32 @@ public:
      * implementation may leave this a no-op.
      */
     virtual void setFog(const FogParams& fog) { (void)fog; }
+
+    /**
+     * @brief Upload a triangle mesh that can later be drawn many times with submitInstances.
+     *
+     * `vertices` are in mesh-local space; `indices` are 32-bit triangle indices (a
+     * multiple of 3, all < vertices.size()). Returns MeshHandle::Invalid on bad data,
+     * when GPU buffers are exhausted, or when the backend has no instancing (the default).
+     * Free it with destroyMesh. See Instancing.h.
+     */
+    virtual MeshHandle createMesh(std::span<const InstancedMeshVertex> vertices,
+                                  std::span<const uint32_t> indices) {
+        (void)vertices; (void)indices; return MeshHandle::Invalid;
+    }
+
+    /// Release a mesh. Unknown/Invalid handles are ignored.
+    virtual void destroyMesh(MeshHandle mesh) { (void)mesh; }
+
+    /**
+     * @brief Draw `mesh` once per entry of `instances` this frame (immediate mode, like
+     * drawVoxel: resubmit every frame). Invalid/unknown handles and empty spans draw
+     * nothing. Any number of instances is accepted. `flags` is reserved (pass 0).
+     */
+    virtual void submitInstances(MeshHandle mesh, std::span<const InstanceDesc> instances,
+                                 uint32_t flags = 0) {
+        (void)mesh; (void)instances; (void)flags;
+    }
 
     /**
      * @brief Define a world-space clip plane for cutaway views (Task 6; see ClipPlane.h).

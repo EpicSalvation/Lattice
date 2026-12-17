@@ -7,6 +7,7 @@
 #include <bgfx/bgfx.h>
 #include <bx/math.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class ChunkMesh;
@@ -61,6 +62,11 @@ public:
     void setCameraUp(const glm::vec3& worldUp) override;
     void setFog(const FogParams& fog) override;
     void setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) override;
+    MeshHandle createMesh(std::span<const InstancedMeshVertex> vertices,
+                          std::span<const uint32_t> indices) override;
+    void destroyMesh(MeshHandle mesh) override;
+    void submitInstances(MeshHandle mesh, std::span<const InstanceDesc> instances,
+                         uint32_t flags = 0) override;
     void setClearColor(const glm::vec3& rgb) override;
     void setSky(const SkyParams& sky) override;
     void cleanup() override;
@@ -173,6 +179,21 @@ private:
     bgfx::UniformHandle       fogColorU;     // u_fogColor: rgb of the distance-obscurance fog
     bgfx::UniformHandle       fogParamsU;    // u_fogParams: (near, far, density, 0)
     bgfx::UniformHandle       clipPlaneU;    // u_clipPlane[kMaxClipPlanes]: camera-local (n, w) per plane
+    // --- Instanced meshes (Task 7, include/renderer/Instancing.h) ---
+    struct MeshGpu {                      // one uploaded mesh: static GPU buffers
+        bgfx::VertexBufferHandle vb;
+        bgfx::IndexBufferHandle  ib;
+    };
+    struct PendingInstances {             // one submitInstances call, awaiting render()
+        MeshHandle                mesh;
+        std::vector<InstanceDesc> instances;   // copied: the caller's span need not outlive the call
+    };
+    std::unordered_map<uint32_t, MeshGpu> meshes_;
+    uint32_t                  nextMeshId_ = 1;           // 0 is MeshHandle::Invalid
+    std::vector<PendingInstances> pendingInstances_;     // cleared at the end of every render()
+    bgfx::ProgramHandle       instancedProgram_;         // vs_instanced + fs_voxel; invalid if the
+                                                         // shader is not available on this platform
+    bool                      warnedInstanceShortage_ = false;  // log the buffer-exhaustion case once
     ClipPlaneSet              clipPlanes;    // CPU-side slots; packed relative to the camera each frame
     bgfx::TextureHandle       whiteTex;      // built-in 1×1 white tile (default atlas; engine-owned)
     bgfx::TextureHandle       atlasTex;      // currently bound atlas; defaults to whiteTex (not owned)
