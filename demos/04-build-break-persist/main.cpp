@@ -128,7 +128,6 @@ layers:
     }
 
     Engine engine;
-    engine.start();
 
     platform::Window window(1024, 768, "VoxelEngine — M5 Build, Break, Persist");
 
@@ -217,6 +216,9 @@ layers:
         float dt = std::chrono::duration<float>(now - prevTime).count();
         prevTime = now;
         if (dt > 0.1f) dt = 0.1f;
+        // The host owns the loop: Engine::update steps plugin tick hooks, network
+        // sync and audio. (Engine::start()'s hidden thread was removed.)
+        engine.update(static_cast<double>(dt));
 
         if (glfwGetKey(glfwWin, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
 
@@ -448,6 +450,5 @@ layers:
 
     for (auto& kv : meshes) kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

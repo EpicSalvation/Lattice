@@ -61,6 +61,7 @@ bool authority_policy(
     PlayerId     /*peer_id*/,
     WorldCoord   /*position*/,
     const Voxel* /*proposed_voxel*/,
+    EditOrigin   /*origin*/,
     void*        /*user_data*/)
 {
     return true;  // forward all edit intents to on_edit_received

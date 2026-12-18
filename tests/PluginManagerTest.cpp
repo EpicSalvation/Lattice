@@ -61,7 +61,7 @@ TEST(PluginManager, MissingInitSymbolFails) {
     EXPECT_EQ(pm.loadPlugin(VOXEL_FIXTURE_NOSYM), kInvalidPluginId);
 }
 
-TEST(PluginManager, AbiVersionMismatchFails) {
+TEST(PluginManager, AbiMismatchRejectsVersion3Plugin) {
     PluginManager pm;
     EXPECT_EQ(pm.loadPlugin(VOXEL_FIXTURE_BADABI), kInvalidPluginId);
 }
@@ -136,4 +136,56 @@ TEST(PluginManager, WiredInPluginUnloadTearsDown) {
 
     EXPECT_TRUE(pm.unloadPlugin(id));
     EXPECT_FALSE(hasMaterial(pm, "dup"));
+}
+
+// ── on_tick unregister (roadmap Task 4, ABI 4) ───────────────────────────────
+//
+// Why: register_on_tick used to be fire-and-forget, so a plugin that wanted a
+// temporary per-frame callback (e.g. a one-shot cooldown) could only leak it
+// until the whole plugin unloaded. The registration now returns a HookHandle.
+
+namespace {
+int g_ticks = 0;
+HookHandle g_handle = 0;
+PluginContext* g_ctx = nullptr;   // plugins keep their ctx pointer after init (stable until unload)
+void countTick(double, void*) { ++g_ticks; }
+int initTick(PluginContext* ctx) {
+    g_ctx = ctx;
+    g_handle = ctx->register_on_tick(ctx, countTick, nullptr);
+    return 0;
+}
+void fireTicks(const PluginManager& pm) {
+    for (const auto& h : pm.tickHooks()) h.fn(0.016, h.user_data);
+}
+}  // namespace
+
+TEST(PluginManager, UnregisterOnTickStopsCallbacks) {
+    PluginManager pm;
+    g_ticks = 0; g_handle = 0;
+    pm.wireInPlugin(initTick);
+    ASSERT_NE(g_handle, 0u);          // 0 is reserved as "invalid"
+    fireTicks(pm);
+    EXPECT_EQ(g_ticks, 1);
+
+    g_ctx->unregister_on_tick(g_ctx, g_handle);
+    fireTicks(pm);
+    EXPECT_EQ(g_ticks, 1);            // no further callbacks
+}
+
+TEST(PluginManager, UnregisterUnknownHandleIsNoop) {
+    PluginManager pm;
+    g_ticks = 0; g_handle = 0;
+    pm.wireInPlugin(initTick);
+    g_ctx->unregister_on_tick(g_ctx, 0);          // invalid handle
+    g_ctx->unregister_on_tick(g_ctx, 987654u);    // never issued
+    fireTicks(pm);
+    EXPECT_EQ(g_ticks, 1);                    // real hook untouched
+}
+
+TEST(PluginManager, TickHandlesAreUnique) {
+    PluginManager pm;
+    pm.wireInPlugin(initTick);
+    const HookHandle a = g_handle;
+    const HookHandle b = g_ctx->register_on_tick(g_ctx, countTick, nullptr);
+    EXPECT_NE(a, 0u); EXPECT_NE(b, 0u); EXPECT_NE(a, b);
 }

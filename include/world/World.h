@@ -4,10 +4,10 @@
 #include <string>
 #include <vector>
 
-#include "Voxel.h"
-#include "Chunk.h"
-#include "ChunkCoordMath.h"
-#include "Layer.h"
+#include "world/Voxel.h"
+#include "world/Chunk.h"
+#include "world/ChunkCoordMath.h"
+#include "world/Layer.h"
 #include "core/LayerConfig.h"
 
 // World container.

@@ -4,7 +4,7 @@
 #include <string>
 
 #include "core/LayerConfig.h"
-#include "PluginManager.h"
+#include "core/PluginManager.h"
 #include "world/Recipe.h"
 
 namespace {

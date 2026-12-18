@@ -33,12 +33,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Chunk.h"
-#include "ChunkCoordMath.h"
-#include "DecompositionWorker.h"
-#include "LODManager.h"
-#include "MacroVoxel.h"
-#include "Voxel.h"
+#include "world/Chunk.h"
+#include "world/ChunkCoordMath.h"
+#include "world/DecompositionWorker.h"
+#include "world/LODManager.h"
+#include "world/MacroVoxel.h"
+#include "world/Voxel.h"
 #include "core/EngineConfig.h"
 #include "core/Tuning.h"
 
@@ -237,6 +237,15 @@ private:
                                                         const Layer& parent,
                                                         const Layer& child);
 
+public:
+    // Sample the fine voxels that make up one macro voxel (for the plugin
+    // macro-re-aggregation hook, Task 9). Returns perAxis^3 voxels, X fastest then Y
+    // then Z, where perAxis = round(parentVoxelSizeM / child voxel size). Fine cells in
+    // chunks that are not resident read as empty. Public so the ordering contract that
+    // plugin authors rely on is unit-testable.
+    static std::vector<Voxel> gatherFineVoxels(const Layer& child, const WorldCoord& macroCenter,
+                                               double parentVoxelSizeM, int& perAxis);
+private:
     // Recursively evict every decomposed descendant of macro in composite layer ci.
     // Saves dirty child chunks via onDirtyEvict_ before dropping them.
     // Inserts eviction records into diffs. Called before the parent composite chunk

@@ -1,5 +1,5 @@
 #include "ExamplePlugin.h"
-#include "../world/Voxel.h"
+#include "world/Voxel.h"
 #include <cmath>
 #include <cstdint>
 #include <iostream>

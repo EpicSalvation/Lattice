@@ -363,6 +363,5 @@ layers:
         for (auto& [cc, mesh] : s->meshes)
             mesh.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

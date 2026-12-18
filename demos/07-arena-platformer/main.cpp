@@ -367,7 +367,6 @@ layers:
     // registers the built-in VoxImporter / VoxExporter handlers needed by
     // importVox/exportVox.
     engine.init(pluginManager, world);
-    engine.start();
 
     // ── Asset paths ───────────────────────────────────────────────────────────
     const std::string assetDir =
@@ -554,6 +553,9 @@ layers:
         float dt = std::chrono::duration<float>(now - prevTime).count();
         prevTime = now;
         if (dt > 0.1f) dt = 0.1f;
+        // The host owns the loop: Engine::update steps plugin tick hooks, network
+        // sync and audio. (Engine::start()'s hidden thread was removed.)
+        engine.update(static_cast<double>(dt));
 
         if (glfwGetKey(glfwWin, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
 
@@ -1096,6 +1098,5 @@ layers:
     for (auto& kv : terracesMeshes)   kv.second.destroy();
     for (auto& kv : detailMeshes)     kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

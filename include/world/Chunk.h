@@ -1,10 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
 #include "WorldCoord.h"
-#include "Voxel.h"
+#include "world/Voxel.h"
 
 // Integer coordinate of a chunk in the chunk grid. One unit = one chunk side.
 // World position is recovered via ChunkCoordMath::chunkOrigin.
@@ -40,7 +41,8 @@ public:
           size_(sizeVoxels),
           origin_(origin),
           voxels_(static_cast<size_t>(sizeVoxels) * sizeVoxels * sizeVoxels,
-                  Voxel::empty()) {}
+                  Voxel::empty()),
+          revision_(nextRevision()) {}
 
     const Voxel& at(int x, int y, int z) const { return voxels_[idx(x, y, z)]; }
     Voxel&       at(int x, int y, int z)       { return voxels_[idx(x, y, z)]; }
@@ -62,12 +64,40 @@ public:
     void markDirty()        { dirty_ = true; }
     void clearDirty()       { dirty_ = false; }
 
+    // Revision counter (roadmap Task 8). Identifies "this exact content of this chunk
+    // object". A consumer that works on a snapshot off-thread (the async remesher)
+    // records revision() when it copies the voxels and discards its result if the
+    // chunk's revision() has since changed, with no locking.
+    //
+    // Revisions are drawn from ONE process-wide monotonically increasing counter, so
+    // they are unique across all chunks: a Chunk object that replaces another at the
+    // same coordinate (decomposition output, a reloaded save) never shares a revision
+    // with it. 0 is never issued; callers use it for "no such chunk".
+    //
+    // WHO MUST BUMP: Layer::setVoxel and Layer::setVoxelNoDirty do it for you (note
+    // that setVoxelNoDirty skips persistence-dirty but still changes the mesh). Code
+    // that writes through at()/data() on a chunk that is ALREADY resident and may be
+    // meshed (anything after the chunk was published) must call bumpRevision() itself;
+    // a generator filling a brand-new chunk before it is inserted does not need to.
+    // (Audited writers: see docs/architecture.md, "Chunk revisions".)
+    uint64_t revision()     const { return revision_; }
+    void     bumpRevision()       { revision_ = nextRevision(); }
+
 private:
+    // Process-wide counter shared by every Chunk (inline variable: one instance across
+    // translation units). Relaxed ordering suffices: only uniqueness matters, and
+    // chunks themselves are only mutated from the main thread.
+    static uint64_t nextRevision() {
+        static std::atomic<uint64_t> counter{0};
+        return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
     ChunkCoord         coord_;
     int                size_;
     WorldCoord         origin_;
     std::vector<Voxel> voxels_;
     bool               dirty_ = false;
+    uint64_t           revision_ = 0;   // see revision(); initialised in the constructor
 
     int idx(int x, int y, int z) const { return x + size_ * (y + size_ * z); }
 };

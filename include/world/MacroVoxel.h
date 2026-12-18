@@ -2,7 +2,7 @@
 
 #include <unordered_set>
 
-#include "ChunkCoordMath.h"
+#include "world/ChunkCoordMath.h"
 
 // Decomposition state for a composite layer (M6).
 //

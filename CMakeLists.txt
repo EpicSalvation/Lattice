@@ -22,6 +22,7 @@ set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 # past CI runner limits. Shaders are therefore precompiled and committed
 # (shaders/generated/); the toolchain is built only when explicitly regenerating
 # them. See the "Shaders" section below and docs/ARCHITECTURE.md §9.
+option(LATTICE_BUILD_UI_ADAPTERS "Build the optional ImGui/RmlUi sample adapters (contrib/ui-adapters)" OFF)
 option(VOXEL_BUILD_SHADERS "Build shaderc and recompile shaders from source" OFF)
 if(VOXEL_BUILD_SHADERS)
   set(BGFX_BUILD_TOOLS          ON  CACHE BOOL "" FORCE)
@@ -295,7 +296,7 @@ if(VOXEL_BUILD_SHADERS)
   list(LENGTH _voxel_profiles _voxel_n)
   math(EXPR _voxel_last "${_voxel_n} - 1")
   set(_voxel_shader_outputs)
-  foreach(_stage "vertex|vs_voxel" "fragment|fs_voxel")
+  foreach(_stage "vertex|vs_voxel" "fragment|fs_voxel" "vertex|vs_instanced")
     string(REPLACE "|" ";" _stage_pair "${_stage}")
     list(GET _stage_pair 0 _stage_type)
     list(GET _stage_pair 1 _stage_name)
@@ -603,8 +604,16 @@ foreach(_fx good badinit nosym badabi)
   endif()
 endforeach()
 
+# Public-API tripwire: compiled against voxel-engine's PUBLIC include dirs only (no
+# src/), so it fails to build if a promoted header regresses to private or leaks
+# bgfx/GLFW/ENet. See tests/public_headers/check.cpp.
+add_library(public-headers-check OBJECT tests/public_headers/check.cpp)
+target_link_libraries(public-headers-check PRIVATE voxel-engine)
+# voxel-engine links bgfx/glfw/enet PRIVATE, so none of their headers reach this target.
+
 file(GLOB_RECURSE TEST_SOURCES tests/*.cpp)
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/fixtures/")
+list(FILTER TEST_SOURCES EXCLUDE REGEX "/public_headers/")  # built by public-headers-check below
 if(TEST_SOURCES)
   # KinematicBodyTest.cpp wires in the kinematic-body plugin directly (via
   # wireInPlugin), so its source is compiled into the test binary so the
@@ -666,6 +675,8 @@ if(TEST_SOURCES)
   target_compile_definitions(voxel-engine-tests PRIVATE
     OVERWORLD_COMPILED_IN TREES_COMPILED_IN VOXELWORLD_COMPILED_IN)
   target_link_libraries(voxel-engine-tests PRIVATE voxel-engine gtest gtest_main)
+  # Building the tests also builds the public-API tripwire, so `ctest` flows catch regressions.
+  add_dependencies(voxel-engine-tests public-headers-check)
   target_include_directories(voxel-engine-tests PRIVATE src)
   # AsteroidFieldTest.cpp checks the body lattice the asteroid-field plugin and
   # the demo share (plugins/asteroid-field/asteroid_field.h, header-only).
@@ -717,4 +728,10 @@ if(TEST_SOURCES)
       VOXEL_BLOCKBENCH_PLUGIN_PATH="$<TARGET_FILE:blockbench>")
   endif()
   add_test(NAME AllTests COMMAND voxel-engine-tests)
+endif()
+
+# Optional sample UI adapters (ImGui + RmlUi). Off by default so the engine core and a
+# plain build never fetch or link a UI library. See contrib/ui-adapters/CMakeLists.txt.
+if(LATTICE_BUILD_UI_ADAPTERS)
+  add_subdirectory(contrib/ui-adapters)
 endif()

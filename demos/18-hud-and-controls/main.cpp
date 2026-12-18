@@ -601,6 +601,5 @@ layers:
 
     for (auto& kv : meshes) kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

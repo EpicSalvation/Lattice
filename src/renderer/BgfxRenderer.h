@@ -2,10 +2,12 @@
 
 #include "renderer/Renderer.h"
 #include "renderer/Frustum.h"
-#include "../world/World.h"
+#include "world/World.h"
+#include "renderer/OverlayRegistry.h"
 #include <bgfx/bgfx.h>
 #include <bx/math.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class ChunkMesh;
@@ -51,12 +53,20 @@ public:
     void initialize(const platform::NativeWindowHandles& handles,
                     uint32_t width, uint32_t height) override;
     void render() override;
+    OverlayHandle addOverlayPass(OverlayPass pass) override { return overlays_.add(std::move(pass)); }
+    void removeOverlayPass(OverlayHandle handle) override { overlays_.remove(handle); }
     void drawVoxel(const WorldCoord& position, uint32_t abgr = 0xffffffff) override;
     void setViewport(int width, int height) override;
     void setCameraPosition(const WorldCoord& pos) override;
     void setCameraRotation(float pitch, float yaw, float roll) override;
     void setCameraUp(const glm::vec3& worldUp) override;
     void setFog(const FogParams& fog) override;
+    void setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) override;
+    MeshHandle createMesh(std::span<const InstancedMeshVertex> vertices,
+                          std::span<const uint32_t> indices) override;
+    void destroyMesh(MeshHandle mesh) override;
+    void submitInstances(MeshHandle mesh, std::span<const InstanceDesc> instances,
+                         uint32_t flags = 0) override;
     void setClearColor(const glm::vec3& rgb) override;
     void setSky(const SkyParams& sky) override;
     void cleanup() override;
@@ -168,6 +178,23 @@ private:
     bgfx::UniformHandle       atlasSampler;  // s_atlas: the fragment shader's texture sampler
     bgfx::UniformHandle       fogColorU;     // u_fogColor: rgb of the distance-obscurance fog
     bgfx::UniformHandle       fogParamsU;    // u_fogParams: (near, far, density, 0)
+    bgfx::UniformHandle       clipPlaneU;    // u_clipPlane[kMaxClipPlanes]: camera-local (n, w) per plane
+    // --- Instanced meshes (Task 7, include/renderer/Instancing.h) ---
+    struct MeshGpu {                      // one uploaded mesh: static GPU buffers
+        bgfx::VertexBufferHandle vb;
+        bgfx::IndexBufferHandle  ib;
+    };
+    struct PendingInstances {             // one submitInstances call, awaiting render()
+        MeshHandle                mesh;
+        std::vector<InstanceDesc> instances;   // copied: the caller's span need not outlive the call
+    };
+    std::unordered_map<uint32_t, MeshGpu> meshes_;
+    uint32_t                  nextMeshId_ = 1;           // 0 is MeshHandle::Invalid
+    std::vector<PendingInstances> pendingInstances_;     // cleared at the end of every render()
+    bgfx::ProgramHandle       instancedProgram_;         // vs_instanced + fs_voxel; invalid if the
+                                                         // shader is not available on this platform
+    bool                      warnedInstanceShortage_ = false;  // log the buffer-exhaustion case once
+    ClipPlaneSet              clipPlanes;    // CPU-side slots; packed relative to the camera each frame
     bgfx::TextureHandle       whiteTex;      // built-in 1×1 white tile (default atlas; engine-owned)
     bgfx::TextureHandle       atlasTex;      // currently bound atlas; defaults to whiteTex (not owned)
     std::vector<std::string>  hudLines;  // top-left debug-text overlay
@@ -196,4 +223,5 @@ private:
     uint32_t                  lastDrawCalls;
     bool                      crosshair;
     bool                      initialized;
+    OverlayRegistry           overlays_;  // UI passes drawn after views 0/1 (see Overlay.h)
 };

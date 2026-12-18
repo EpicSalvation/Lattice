@@ -562,6 +562,5 @@ int main() {
     for (auto& kv : gridMeshes) kv.second.destroy();
     for (auto& kv : bedrockMeshes) kv.second.destroy();
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

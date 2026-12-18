@@ -1,6 +1,7 @@
 #include "ChunkMesh.h"
 #include "ChunkMeshData.h"
 #include "BgfxRenderer.h"  // for VoxelVertex::layout (matches MeshVertex memory layout)
+#include "RemeshScheduler.h"
 
 #include <vector>
 
@@ -17,8 +18,19 @@ ChunkMesh ChunkMesh::build(const Chunk& chunk, double voxelSizeM) {
     thread_local std::vector<uint32_t>   translucentIdx;
     buildChunkMeshData(chunk, verts, opaqueIdx, translucentIdx, voxelSizeM);
 
+    return uploadBuffers(chunk.size(), verts, opaqueIdx, translucentIdx);
+}
+
+ChunkMesh ChunkMesh::upload(const ReadyMesh& ready) {
+    return uploadBuffers(ready.sizeVoxels, ready.vertices, ready.opaqueIndices,
+                         ready.translucentIndices);
+}
+
+ChunkMesh ChunkMesh::uploadBuffers(int sizeVoxels, const std::vector<MeshVertex>& verts,
+                                   const std::vector<uint32_t>& opaqueIdx,
+                                   const std::vector<uint32_t>& translucentIdx) {
     ChunkMesh mesh;
-    mesh.sizeVoxels_ = chunk.size();  // authoritative culling extent (see header)
+    mesh.sizeVoxels_ = sizeVoxels;  // authoritative culling extent (see header)
     if (verts.empty())
         return mesh;  // empty mesh; no buffers created
 

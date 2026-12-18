@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/NativeWindowHandles.h"
+#include "platform/InputCapture.h"
 
 #include <string>
 
@@ -14,8 +15,9 @@ namespace platform {
 // the device and renders into the native handle exposed by nativeHandles().
 // One Window owns GLFW's global state for the process; construct exactly one.
 //
-// Linux note: X11 is requested explicitly for now. Wayland support is a planned
-// follow-up (see docs/ARCHITECTURE.md §9).
+// Linux note: the backend is chosen at construction by platform::chooseLinuxBackend
+// (native Wayland on a Wayland session, else X11). Set LATTICE_FORCE_X11=1 to force
+// X11/XWayland if a compositor or driver misbehaves.
 class Window {
 public:
     // Throws std::runtime_error if GLFW or window creation fails.
@@ -36,8 +38,18 @@ public:
 
     GLFWwindow* glfwHandle() const { return window_; }
 
+    /// Event routing for UI overlays. The window forwards GLFW key/char/mouse/scroll
+    /// events here; gameplay that consumes events should only act on those for which
+    /// input().dispatch() returned false. Polling-style gameplay (glfwGetKey) should
+    /// consult wantsMouse()/wantsKeyboard() instead. Note: GLFW permits one callback
+    /// per event kind, so a UI adapter must NOT install its own GLFW callbacks on this
+    /// window; it registers a consumer here instead.
+    InputCapture&       input()       { return input_; }
+    const InputCapture& input() const { return input_; }
+
 private:
-    GLFWwindow* window_ = nullptr;
+    GLFWwindow*  window_ = nullptr;
+    InputCapture input_;
 };
 
 }  // namespace platform

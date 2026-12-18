@@ -16,6 +16,7 @@ class World;
 class PluginManager;
 class LayerConfig;
 class LODManager;
+class EditPipeline;  // core/EditPipeline.h — owned here, wired in init()
 
 namespace persistence { class WorldSave; }
 
@@ -104,18 +105,16 @@ public:
     // before startServer / startClient; the replaced transport is destroyed.
     void setTransport(std::unique_ptr<ITransport> transport);
 
-    // Single edit-application choke point (ARCHITECTURE §15).
-    // Every voxel write — local player actions and remote incoming edits alike —
-    // must pass through this function. It:
-    //   1. Calls registered authority policies (returning false → reject).
-    //   2. Calls on_edit_received at the authority node.
-    //   3. Commits the result via World::setVoxel.
-    //   4. Fires on_voxel_modified with the originating source PlayerId.
-    //   5. Broadcasts the committed edit to all connected peers (Server/HostPeer).
-    // When role == Client the edit intent is forwarded to the server instead of
-    // being applied locally; the committed broadcast will apply it back.
-    // When role == Offline the edit is applied directly (single-player path).
-    void applyEdit(PlayerId source, WorldCoord pos, const Voxel& voxel);
+    // Player-edit entry point (ARCHITECTURE §15). Delegates to the EditPipeline
+    // (core/EditPipeline.h), which owns the policy -> on_edit_received -> commit ->
+    // on_voxel_modified sequence; this class supplies only the network halves:
+    //   - Client role: the edit intent is forwarded to the server and applied back when
+    //     the committed broadcast arrives (no local prediction).
+    //   - Server/HostPeer role: after a successful commit the edit is broadcast.
+    //   - Offline: the edit is applied directly (single-player path).
+    // Returns true if committed locally or forwarded; false if rejected or the target
+    // chunk is not resident.
+    bool applyEdit(PlayerId source, WorldCoord pos, const Voxel& voxel);
 
     // Send a MessageEnvelope to the appropriate peer(s). Called by the
     // send_network_message plugin-context function.
@@ -143,9 +142,8 @@ private:
     void handleCommittedEdit(const InboundPacket& pkt);
     void handleNetMessage(const InboundPacket& pkt);
 
-    // Commit an edit on the authority (Server/HostPeer) and broadcast it.
-    // Called from applyEdit when running as authority.
-    void commitAndBroadcast(PlayerId source, WorldCoord pos, const Voxel& voxel);
+    // Encode and send an edit intent to the server (Client role only).
+    void sendEditIntent(WorldCoord pos, const Voxel& voxel);
 
     // Send a committed-edit packet to all connected peers except the originator
     // (the originator will apply through the choke point on their end).
@@ -165,6 +163,7 @@ private:
     std::unique_ptr<ITransport> transport_;
     World*                      world_         = nullptr;
     PluginManager*              pm_            = nullptr;
+    std::unique_ptr<EditPipeline> pipeline_;   // created in init(); see core/EditPipeline.h
     persistence::WorldSave*     worldSave_     = nullptr;
     const LayerConfig*          layerConfig_   = nullptr;
     uint64_t                    worldSeed_     = 0;

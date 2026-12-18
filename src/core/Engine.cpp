@@ -1,7 +1,8 @@
 #include "core/Engine.h"
+#include "core/EditPipeline.h"
 #include "core/EngineId.h"
 #include "Logger.h"
-#include "PluginManager.h"
+#include "core/PluginManager.h"
 #include "audio/AudioManager.h"
 #include "io/VoxImporter.h"
 #include "io/VoxExporter.h"
@@ -19,16 +20,9 @@
 
 #include <iostream>
 
-Engine::Engine() : isRunning(false) {}
+Engine::Engine() = default;
 
-Engine::~Engine()
-{
-    if (gameLoopThread.joinable())
-    {
-        stop();
-        gameLoopThread.join();
-    }
-}
+Engine::~Engine() = default;
 
 void Engine::init(PluginManager& pm, World& world)
 {
@@ -42,6 +36,31 @@ void Engine::init(PluginManager& pm, World& world)
     pm.setWorld(&world);
     pm.registerBuiltinHandlers();
     pm.registerBuiltinNoise();  // value/fbm/ridged/worley floor (architecture.md §6)
+
+    // Own an EditPipeline for the offline (no-NetworkManager) case, so ctx.apply_edit
+    // works without networking instead of being a silent no-op. Only install the
+    // plugin edit handler if nobody has: a NetworkManager that initialised first
+    // already wired a more capable pipeline (client routing + broadcast) and must
+    // not be replaced. If a NetworkManager initialises later it overrides this one.
+    editPipeline_ = std::make_unique<EditPipeline>(world, pm);
+    if (!pm.hasEditHandler()) {
+        pm.setEditHandler(
+            [](WorldCoord pos, const Voxel* v, void* user) {
+                auto* self = static_cast<Engine*>(user);
+                if (v && self->editPipeline_)
+                    self->editPipeline_->apply(pos, *v, kLocalPlayer, EditOrigin::Simulation);
+            },
+            this);
+    }
+}
+
+bool Engine::applyEdit(WorldCoord pos, const Voxel& voxel, PlayerId source)
+{
+    // Prefer the NetworkManager's pipeline when one is attached: it carries the
+    // client-router and broadcast halves this process needs in a multiplayer session.
+    if (nm_) return nm_->applyEdit(source, pos, voxel);
+    if (!editPipeline_) return false;  // init() not called
+    return editPipeline_->apply(pos, voxel, source, EditOrigin::Player);
 }
 
 bool Engine::importVox(const std::string& path,
@@ -192,25 +211,6 @@ bool Engine::exportQb(const std::string& layerName,
     return exporter.save(path, *layer, minCorner, maxCorner);
 }
 
-void Engine::start()
-{
-    isRunning = true;
-    gameLoopThread = std::thread(&Engine::gameLoop, this);
-    std::cout << "Engine started." << std::endl;
-}
-
-void Engine::stop()
-{
-    isRunning = false;
-
-    if (gameLoopThread.joinable())
-    {
-        gameLoopThread.join();
-    }
-
-    std::cout << "Engine stopped." << std::endl;
-}
-
 void Engine::update(double dt)
 {
     deltaTime = dt;
@@ -218,7 +218,11 @@ void Engine::update(double dt)
     // plugin simulation (M17 B1). Fires before network sync so body positions
     // are current when position replication runs.
     if (pm_) {
-        for (const auto& hook : pm_->tickHooks())
+        // Iterate a COPY: a hook may call unregister_on_tick (on itself or
+        // another hook) or load a plugin that registers one, which would
+        // invalidate iterators over the live vector.
+        const auto hooks = pm_->tickHooks();
+        for (const auto& hook : hooks)
             hook.fn(dt, hook.user_data);
     }
     // Network update runs after world update and before render (ARCHITECTURE §15).
@@ -241,26 +245,6 @@ float Engine::fluidAmountAt(const WorldCoord& pos) const {
 
 float Engine::lightAt(const WorldCoord& pos) const {
     return lighting_ ? lighting_->brightnessAt(pos) : tuning::lighting::kAmbientBrightness;
-}
-
-void Engine::gameLoop() {
-    fixedTimeStep = 1.0 / desiredFrameRate;
-    double accumulatedTime = 0.0;
-
-    while (isRunning) {
-        auto currentTime = Clock::now();
-        deltaTime = std::chrono::duration<double>(currentTime - previousTime).count();
-        previousTime = currentTime;
-
-        accumulatedTime += deltaTime;
-
-        if (accumulatedTime >= fixedTimeStep) {
-            update(deltaTime);
-            accumulatedTime -= fixedTimeStep;
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
 }
 
 EngineMetrics Engine::getMetrics() const {

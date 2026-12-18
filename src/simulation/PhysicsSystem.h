@@ -25,7 +25,7 @@ class World;
 // drives it once per frame at end-of-frame, alongside DecompositionManager::tick:
 //
 //     decompMgr.tick(...);     // streaming / decomposition
-//     // ... player edits applied this frame (through NetworkManager::applyEdit)
+//     // ... player edits applied this frame (through Engine::applyEdit)
 //     physics.tick();          // drain dirty → flood → fire structural events
 //
 // PropagationSystem observes edits at the single edit choke point by riding the
@@ -35,7 +35,7 @@ class World;
 // system sees exactly what a plugin's on_voxel_modified would.
 //
 // The cascade is a feedback loop, never an in-engine recursion: tick() fires
-// events; the response plugin edits via ctx.apply_edit → NetworkManager::applyEdit
+// events; the response plugin edits via ctx.apply_edit → EditPipeline::apply
 // → World::setVoxel → on_voxel_modified → the macro is re-dirtied; the NEXT tick
 // re-evaluates and finds the next ring of unstable macros, terminating where the
 // structure meets an anchor.

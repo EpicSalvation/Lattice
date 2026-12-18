@@ -29,7 +29,7 @@ Every plugin must:
 3. Stamp its ABI version with `VOXEL_PLUGIN_ABI_STAMP()`.
 4. Return `0` from init on success (non-zero aborts the load).
 
-The current ABI version is **2** (`VOXEL_PLUGIN_ABI_VERSION = 2`). The engine
+The current ABI version is **4** (`VOXEL_PLUGIN_ABI_VERSION = 4`; v4 made `register_on_tick` return a `HookHandle` and added `unregister_on_tick`). The engine
 checks the stamp at load time and rejects a mismatch with a diagnostic message
 rather than risking silent memory corruption.
 

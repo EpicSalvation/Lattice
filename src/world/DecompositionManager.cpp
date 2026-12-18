@@ -1,15 +1,15 @@
-#include "DecompositionManager.h"
+#include "world/DecompositionManager.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-#include "Layer.h"
-#include "Recipe.h"
+#include "world/Layer.h"
+#include "world/Recipe.h"
 #include "RecipeResolve.h"
-#include "ResolvedRecipe.h"
-#include "Voxel.h"
-#include "World.h"
+#include "world/ResolvedRecipe.h"
+#include "world/Voxel.h"
+#include "world/World.h"
 #include "core/LayerConfig.h"
 #include "core/PluginManager.h"
 #include "core/Profiler.h"
@@ -408,6 +408,24 @@ bool DecompositionManager::chunkPinned(size_t ci, ChunkCoord cc) const {
     return false;
 }
 
+std::vector<Voxel> DecompositionManager::gatherFineVoxels(const Layer& child,
+                                                          const WorldCoord& macroCenter,
+                                                          double parentVoxelSizeM, int& perAxis) {
+    const double childSize = child.voxelSizeM();
+    perAxis = std::max(1, static_cast<int>(std::llround(parentVoxelSizeM / childSize)));
+    std::vector<Voxel> out;
+    out.reserve(static_cast<size_t>(perAxis) * perAxis * perAxis);
+    // Work from the macro's minimum corner so each fine cell centre is (i + 0.5) child
+    // voxels in; sampling cell CENTRES avoids ever landing on a voxel boundary.
+    const glm::dvec3 minCorner = macroCenter.value - glm::dvec3(parentVoxelSizeM * 0.5);
+    for (int z = 0; z < perAxis; ++z)
+        for (int y = 0; y < perAxis; ++y)
+            for (int x = 0; x < perAxis; ++x)
+                out.push_back(child.getVoxel(WorldCoord(minCorner + glm::dvec3(
+                    (x + 0.5) * childSize, (y + 0.5) * childSize, (z + 0.5) * childSize))));
+    return out;
+}
+
 void DecompositionManager::reatomize(size_t ci, chunkmath::VoxelCoord macro,
                                      const WorldCoord& cameraPos, bool force,
                                      std::vector<LayerTickDiff>& diffs) {
@@ -435,7 +453,30 @@ void DecompositionManager::reatomize(size_t ci, chunkmath::VoxelCoord macro,
         haveVoxel = true;
     }
 
+    // Plugin re-aggregation (Task 9): sample the fine voxels NOW, while the children are
+    // still resident (cascadeEvict below destroys them). Skipped entirely when no hook is
+    // registered so the default path does no extra work and stays byte-identical.
+    const WorldCoord macroCenter = chunkmath::voxelCenter(macro, info.layer->voxelSizeM());
+    // Copy: a hook is plugin code and could (in principle) unload a plugin mid-iteration.
+    const auto hooks = pm_.macroReaggregateHooks();
+    std::vector<Voxel> fine;
+    int finePerAxis = 0;
+    if (!hooks.empty())
+        fine = gatherFineVoxels(*info.childLayer, macroCenter, info.layer->voxelSizeM(), finePerAxis);
+
     cascadeEvict(ci, macro, diffs);  // also pushes macro into newlyAtomic
+
+    for (const auto& h : hooks) {
+        // Each hook starts from the DEFAULT, so a hook that declines cannot leak its
+        // scribbles into the next hook or into the fallback.
+        Voxel coarse = haveVoxel ? restored : Voxel::empty();
+        if (h.fn && h.fn(info.layer->name().c_str(), macroCenter, fine.data(),
+                         static_cast<uint32_t>(fine.size()), finePerAxis, &coarse, h.user_data)) {
+            // NoDirty: derived rendered state, not a player edit.
+            info.layer->setVoxelNoDirty(macroCenter, coarse);
+            return;
+        }
+    }
 
     // Restore the block so the macro renders (and collides) atomically again.
     // The owning composite chunk is still resident — only its children left view

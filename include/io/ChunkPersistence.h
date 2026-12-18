@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -80,8 +81,53 @@ public:
     // Expose the world identity this save was created with.
     const WorldIdentity& identity() const { return id_; }
 
+    // ── Save blobs + commit manifest (roadmap Task 3) ────────────────────────
+    //
+    // WHY: a game built on the engine owns state the engine cannot interpret
+    // (logistics graphs, inventories, research). It persists that as opaque
+    // named byte blobs beside the chunk files. The engine neither parses nor
+    // versions the payload; the caller supplies its own `blobFormatVersion`.
+    //
+    // CONSISTENCY MODEL: chunk files and blobs are written independently, so a
+    // crash between them would leave a blob that does not match the terrain.
+    // To make that detectable, every chunk/blob write first drops a small
+    // "pending" marker file; commitGeneration() writes manifest.vxm (atomically)
+    // and only then removes the marker. A marker still present on the next start
+    // means "a save began and never finished", which isConsistent() reports.
+    // The .vxc chunk format is NOT changed by any of this.
+    //
+    // Typical save sequence: saveDirtyChunks -> saveBlob(...) x N -> commitGeneration.
+
+    // Atomically write blob `name` (letters, digits, '_' and '-' only: the name
+    // becomes part of a filename, so anything else is rejected to prevent path
+    // traversal). The file carries its own CRC32 so loadBlob can detect damage.
+    bool saveBlob(const std::string& name, const std::vector<uint8_t>& bytes,
+                  uint32_t blobFormatVersion) const;
+
+    // The payload, or nullopt if the blob is absent, truncated or fails its CRC.
+    std::optional<std::vector<uint8_t>> loadBlob(const std::string& name) const;
+
+    // The caller-supplied format version stored with the blob, or 0 if the blob
+    // is absent/damaged. Lets a game migrate old blobs before decoding them.
+    uint32_t blobFormatVersion(const std::string& name) const;
+
+    // Record every blob currently on disk (name, version, length, CRC32) in
+    // manifest.vxm under generation = committedGeneration()+1, then clear the
+    // pending marker. Returns false on I/O failure (marker stays => inconsistent).
+    bool commitGeneration() const;
+
+    // Generation of the last successful commit; 0 if never committed/unreadable.
+    uint64_t committedGeneration() const;
+
+    // True when the last save finished: no pending marker, and every blob listed
+    // in the manifest still exists with the recorded length and CRC32.
+    bool isConsistent() const;
+
 private:
     std::string filePath(ChunkCoord coord) const;
+    std::string blobPath(const std::string& name) const;
+    // Create the pending marker if absent (called before any write).
+    void markPending() const;
 
     std::string   dir_;
     WorldIdentity id_;

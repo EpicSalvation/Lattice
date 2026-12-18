@@ -86,8 +86,8 @@ PluginManager pluginManager;
 pluginManager.loadPluginsFromDirectory("plugins");
 pluginManager.wireInPlugin(voxel_plugin_init);
 
-Engine engine;
-engine.start();
+Engine engine;   // no start(): the engine has no thread of its own;
+                 // your loop calls engine.update(dt) once per frame
 ```
 
 `loadPluginsFromDirectory` scans for shared-library plugins built under
@@ -132,6 +132,7 @@ mass. Setting density above 0 makes the voxel non-empty.
 ```cpp
 while (!window.shouldClose()) {
     window.pollEvents();
+    engine.update(dt);   // dt = seconds since last frame, measured by your loop
 
     renderer.setCameraPosition(camPos);
     renderer.setCameraRotation(pitch, yaw, 0.0f);
@@ -148,7 +149,6 @@ world-space positions). Pitch and yaw come from mouse deltas.
 
 ```cpp
 renderer.shutdown();
-engine.stop();
 ```
 
 ---
