@@ -64,6 +64,17 @@ bool pumpUntil(std::vector<net::NetworkManager*> nodes,
     return false;
 }
 
+
+// Make every chunk the test edits land in resident. EditPipeline only commits,
+// fires hooks and broadcasts when the voxel was really written; this test used to
+// edit never-loaded chunks and count the phantom announcement. Assertions are about
+// interest-volume routing and are unchanged. See InterestManagementTest.cpp.
+void loadEditChunks(World& w) {
+    for (ChunkCoord c : {ChunkCoord{2, 0, 0}, ChunkCoord{0, 2, 0}, ChunkCoord{2, 2, 0},
+                         ChunkCoord{112, 0, 112}})
+        w.loadChunk(c, nullptr);
+}
+
 }  // namespace
 
 TEST(InterestVolume, StreamingRadiusConsumesSphereShape) {
@@ -72,6 +83,7 @@ TEST(InterestVolume, StreamingRadiusConsumesSphereShape) {
     LayerConfig config = LayerConfig::loadFromString(kSphereLayerYaml);
 
     World               serverWorld(config);
+    loadEditChunks(serverWorld);
     PluginManager       serverPm;
     net::NetworkManager serverNm;
     serverNm.init(serverWorld, serverPm);
@@ -79,6 +91,7 @@ TEST(InterestVolume, StreamingRadiusConsumesSphereShape) {
     ASSERT_TRUE(serverNm.startServer(28061, 8));
 
     World               worldA(config);
+    loadEditChunks(worldA);
     PluginManager       pmA;
     net::NetworkManager nmA;
     pmA.wireInPlugin(initCountA);

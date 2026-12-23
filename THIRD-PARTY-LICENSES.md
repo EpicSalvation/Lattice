@@ -19,6 +19,11 @@ against the exact versions you ship.
 | [ENet](https://github.com/lsalzman/enet) | v1.3.17 | MIT | UDP networking transport (M11) |
 | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.21 | Public domain (Unlicense) or MIT-0 | Audio playback (M12) |
 | [GoogleTest](https://github.com/google/googletest) | (pinned to `main`) | BSD 3-Clause | Unit-test framework (build/test only — not shipped) |
+| [Dear ImGui](https://github.com/ocornut/imgui) | v1.91.5 | MIT | Optional sample adapter, `contrib/ui-adapters` (only with `LATTICE_BUILD_UI_ADAPTERS=ON`) |
+| [RmlUi](https://github.com/mikke89/RmlUi) | 6.0 | MIT | Optional sample adapter, `contrib/ui-adapters` (same option) |
+| [FreeType](https://freetype.org) | system package | FreeType License (BSD-style) or GPLv2 | RmlUi font rendering (optional adapter only) |
+| Lato (LatoLatin-Regular.ttf, from RmlUi's sample assets) | as shipped by RmlUi 6.0 | SIL OFL 1.1 | Font loaded by the RmlUi sample/demo only; do not ship without the OFL notice |
+| bgfx example ImGui shaders (`vs/fs_ocornut_imgui.bin.h`) | with bgfx v1.143.9257-544 | BSD 2-Clause | Precompiled shaders reused by both UI adapters |
 
 ## Notes
 

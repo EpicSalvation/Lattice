@@ -1,11 +1,15 @@
 #pragma once
 
 #include "WorldCoord.h"
+#include "renderer/ClipPlane.h"
 #include "renderer/Fog.h"
+#include "renderer/Instancing.h"
 #include "renderer/Sky.h"
+#include "renderer/Overlay.h"
 #include "platform/NativeWindowHandles.h"
 
 #include <cstdint>
+#include <span>
 
 /**
  * @brief Abstract renderer interface.
@@ -67,6 +71,47 @@ public:
     virtual void setFog(const FogParams& fog) { (void)fog; }
 
     /**
+     * @brief Upload a triangle mesh that can later be drawn many times with submitInstances.
+     *
+     * `vertices` are in mesh-local space; `indices` are 32-bit triangle indices (a
+     * multiple of 3, all < vertices.size()). Returns MeshHandle::Invalid on bad data,
+     * when GPU buffers are exhausted, or when the backend has no instancing (the default).
+     * Free it with destroyMesh. See Instancing.h.
+     */
+    virtual MeshHandle createMesh(std::span<const InstancedMeshVertex> vertices,
+                                  std::span<const uint32_t> indices) {
+        (void)vertices; (void)indices; return MeshHandle::Invalid;
+    }
+
+    /// Release a mesh. Unknown/Invalid handles are ignored.
+    virtual void destroyMesh(MeshHandle mesh) { (void)mesh; }
+
+    /**
+     * @brief Draw `mesh` once per entry of `instances` this frame (immediate mode, like
+     * drawVoxel: resubmit every frame). Invalid/unknown handles and empty spans draw
+     * nothing. Any number of instances is accepted. `flags` is reserved (pass 0).
+     */
+    virtual void submitInstances(MeshHandle mesh, std::span<const InstanceDesc> instances,
+                                 uint32_t flags = 0) {
+        (void)mesh; (void)instances; (void)flags;
+    }
+
+    /**
+     * @brief Define a world-space clip plane for cutaway views (Task 6; see ClipPlane.h).
+     *
+     * Geometry on the negative side of the plane (opposite `normal`) is discarded;
+     * the positive side is kept. `slot` is in [0, kMaxClipPlanes); out-of-range slots
+     * are ignored. A zero `normal` disables the slot, which is also the default for
+     * every slot, so a game that never calls this renders exactly as before.
+     * `pointOnPlane` is a full-precision WorldCoord (floating origin is handled
+     * internally). Applies to chunk, macro-voxel and highlight geometry, not the sky
+     * or the 2D overlays. A backend without clipping may leave this a no-op.
+     */
+    virtual void setClipPlane(int slot, const WorldCoord& pointOnPlane, const glm::vec3& normal) {
+        (void)slot; (void)pointOnPlane; (void)normal;
+    }
+
+    /**
      * @brief Set the background (clear) color the framebuffer is cleared to each frame.
      *
      * Distance fog should fade geometry toward this same color so far
@@ -90,6 +135,20 @@ public:
      * byte-identically; an implementation may leave this a no-op.
      */
     virtual void setSky(const SkyParams& sky) { (void)sky; }
+
+    /**
+     * @brief Register an overlay pass drawn after the 3D scene (UI seam).
+     *
+     * Lets RmlUi, ImGui, or both draw on top of the scene without the engine
+     * depending on either (see renderer/Overlay.h). Each pass receives its own
+     * bgfx view id (>= kFirstOverlayViewId) in ascending OverlayPass::order, once
+     * per render(), before the frame is presented. Returns 0 if the renderer has no
+     * overlay support (the default) or the pass is rejected.
+     */
+    virtual OverlayHandle addOverlayPass(OverlayPass pass) { (void)pass; return 0; }
+
+    /// Remove a pass registered with addOverlayPass. Unknown handles are ignored.
+    virtual void removeOverlayPass(OverlayHandle handle) { (void)handle; }
 
     virtual void cleanup() = 0;
     virtual void shutdown() = 0;

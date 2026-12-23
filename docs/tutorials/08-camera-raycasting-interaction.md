@@ -133,10 +133,11 @@ if (hit.hit) {
 ```
 
 `apply_edit` routes through the engine's single edit choke point
-(`NetworkManager::applyEdit`), which:
-1. Sets the voxel in the world
-2. Fires all `on_voxel_modified` hooks
-3. Replicates the edit to peers in multiplayer
+(`EditPipeline::apply`, owned by the engine — it works with or without networking), which:
+1. Runs every registered authority policy and `on_edit_received`
+2. Sets the voxel in the world (a non-resident chunk fails the edit)
+3. Fires all `on_voxel_modified` hooks
+4. Replicates the edit to peers in multiplayer
 
 This is the same path every local and network edit takes. Using `apply_edit`
 instead of `world.setVoxel` directly ensures hooks fire, persistence works, and

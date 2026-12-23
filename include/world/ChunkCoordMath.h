@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "WorldCoord.h"
-#include "Chunk.h"
+#include "world/Chunk.h"
 
 // Conversions between world-space positions (WorldCoord, double precision) and
 // integer chunk coordinates. These are pure functions and the ONLY place chunk

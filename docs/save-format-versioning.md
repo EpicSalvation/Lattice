@@ -175,7 +175,34 @@ the local path, so everything in §5.2/§5.3 about version handling applies to t
 as well. Practically: **a client and server must run the same `.vxc` version**, which
 they do whenever they are built from the same engine revision.
 
-## 7. Quick reference for implementers
+## 7. Atomic writes, blobs and the commit manifest (not part of `.vxc`)
+
+The `.vxc` format and its version (2) are **unchanged** by this section.
+
+**Atomic writes.** Every file the engine writes into a save directory (chunks,
+blobs, manifest) goes to `<name>.tmp` and is then `rename`d over the target. A
+crash leaves either the old complete file or the new complete file, never a
+truncated one. (Before this, `saveChunk` truncated the live file in place.) A stray
+`*.tmp` after a crash is harmless and is overwritten by the next save.
+
+**Blobs** (`blob_<name>.vxb`). Opaque game-owned payloads stored beside the chunks
+via `WorldSave::saveBlob/loadBlob`. Layout, little-endian:
+`"VXB1"`, `u32 caller_format_version`, `u64 length`, `u32 crc32(payload)`, payload.
+The engine never interprets the payload; the *caller* versions it. A blob that is
+truncated or fails its CRC loads as "absent". Names are `[A-Za-z0-9_-]{1,64}`.
+
+**Manifest** (`manifest.vxm`) and **pending marker** (`pending.vxp`). Any chunk or
+blob write first creates the marker. `commitGeneration()` snapshots every valid blob
+(name, version, length, CRC32) into the manifest under `generation+1` (trailing
+CRC32 over the manifest) and then deletes the marker. `isConsistent()` is false if
+the marker exists (a save began and did not finish), the manifest is damaged, or a
+listed blob no longer matches. The last good generation stays readable through
+`committedGeneration()`.
+
+Saves written before this change have no manifest or marker and are reported
+consistent; they simply have no committed generation (0).
+
+## 8. Quick reference for implementers
 
 - The version constant lives at `kVersion` in `src/io/ChunkPersistence.cpp`.
 - Bump it in the same commit that changes the layout, and add a §4 row.

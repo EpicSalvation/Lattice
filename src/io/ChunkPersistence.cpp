@@ -1,16 +1,20 @@
-#include "ChunkPersistence.h"
+#include "io/ChunkPersistence.h"
 
 #include "world/World.h"
 #include "world/ChunkCoordMath.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <algorithm>
 #include <fstream>
+#include <map>
 #include <iostream>
 
 namespace persistence {
 namespace {
+bool writeFileAtomic(const std::string& path, const uint8_t* data, size_t n);  // defined below
 
 // File format constants. Little-endian; floats are IEEE-754. This is an internal
 // save format for the platforms the engine targets (all little-endian), not a
@@ -270,14 +274,15 @@ bool WorldSave::hasChunk(ChunkCoord coord) const {
 
 bool WorldSave::saveChunk(const Chunk& chunk) const {
     const std::vector<uint8_t> bytes = encodeChunkFile(chunk, id_);
-    std::ofstream out(filePath(chunk.coord()), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        std::cerr << "[WorldSave] could not open for write: " << filePath(chunk.coord()) << "\n";
+    markPending();  // a save has begun; cleared only by commitGeneration()
+    // Write-to-temp-then-rename (see writeFileAtomic). The previous code opened
+    // the live file with trunc, so a crash or full disk mid-write destroyed the
+    // last good copy of the chunk.
+    if (!writeFileAtomic(filePath(chunk.coord()), bytes.data(), bytes.size())) {
+        std::cerr << "[WorldSave] atomic write failed: " << filePath(chunk.coord()) << "\n";
         return false;
     }
-    out.write(reinterpret_cast<const char*>(bytes.data()),
-              static_cast<std::streamsize>(bytes.size()));
-    return static_cast<bool>(out);
+    return true;
 }
 
 int WorldSave::saveDirtyChunks(World& world) const {
@@ -331,6 +336,210 @@ std::vector<ChunkCoord> WorldSave::listSavedChunks() const {
             result.push_back({x, y, z});
     }
     return result;
+}
+
+// ── Blob / manifest implementation ───────────────────────────────────────────
+
+namespace {
+
+// Bitwise CRC32 (IEEE, reflected, poly 0xEDB88320). Table-less on purpose: blobs
+// are written once per save, so simplicity beats speed and there is no static
+// table to initialise.
+uint32_t crc32(const uint8_t* data, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) {
+        c ^= data[i];
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+constexpr char kBlobMagic[4]     = {'V', 'X', 'B', '1'};
+constexpr char kManifestMagic[4] = {'V', 'X', 'M', '1'};
+constexpr const char* kPendingName  = "pending.vxp";
+constexpr const char* kManifestName = "manifest.vxm";
+
+// Little-endian append/read helpers so files are identical across hosts.
+void put32(std::vector<uint8_t>& b, uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back((v >> (8*i)) & 0xFF); }
+void put64(std::vector<uint8_t>& b, uint64_t v) { for (int i = 0; i < 8; ++i) b.push_back((v >> (8*i)) & 0xFF); }
+bool get32(const std::vector<uint8_t>& b, size_t& o, uint32_t& v) {
+    if (o + 4 > b.size()) return false;
+    v = 0; for (int i = 0; i < 4; ++i) v |= uint32_t(b[o + i]) << (8*i);
+    o += 4; return true;
+}
+bool get64(const std::vector<uint8_t>& b, size_t& o, uint64_t& v) {
+    if (o + 8 > b.size()) return false;
+    v = 0; for (int i = 0; i < 8; ++i) v |= uint64_t(b[o + i]) << (8*i);
+    o += 8; return true;
+}
+
+bool validBlobName(const std::string& n) {
+    if (n.empty() || n.size() > 64) return false;
+    return std::all_of(n.begin(), n.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '-';
+    });
+}
+
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return {};
+    const std::streamsize size = in.tellg();
+    if (size <= 0) return {};
+    in.seekg(0);
+    std::vector<uint8_t> b(static_cast<size_t>(size));
+    if (!in.read(reinterpret_cast<char*>(b.data()), size)) return {};
+    return b;
+}
+
+// Write `bytes` to `<path>.tmp`, then rename over `path`. rename() is atomic on
+// POSIX (and replaces the target on Windows via std::filesystem), so a reader
+// or a crash only ever sees the old complete file or the new complete file.
+bool writeFileAtomic(const std::string& path, const uint8_t* data, size_t n) {
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
+        out.flush();
+        if (!out) { out.close(); std::error_code ec; std::filesystem::remove(tmp, ec); return false; }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) { std::filesystem::remove(tmp, ec); return false; }
+    return true;
+}
+
+struct BlobHeader { uint32_t version = 0; uint64_t length = 0; uint32_t crc = 0; };
+
+// Parse+verify a blob file. On success fills `hdr` and (if non-null) `payload`.
+bool parseBlob(const std::vector<uint8_t>& f, BlobHeader& hdr, std::vector<uint8_t>* payload) {
+    // magic(4) version(4) length(8) crc(4) payload
+    constexpr size_t kHdr = 4 + 4 + 8 + 4;
+    if (f.size() < kHdr || std::memcmp(f.data(), kBlobMagic, 4) != 0) return false;
+    size_t o = 4;
+    get32(f, o, hdr.version); get64(f, o, hdr.length); get32(f, o, hdr.crc);
+    if (hdr.length != f.size() - kHdr) return false;                 // truncated/extended
+    if (crc32(f.data() + kHdr, hdr.length) != hdr.crc) return false; // bit-rot / torn write
+    if (payload) payload->assign(f.begin() + kHdr, f.end());
+    return true;
+}
+
+}  // namespace
+
+std::string WorldSave::blobPath(const std::string& name) const {
+    return (std::filesystem::path(dir_) / ("blob_" + name + ".vxb")).string();
+}
+
+void WorldSave::markPending() const {
+    const auto p = std::filesystem::path(dir_) / kPendingName;
+    std::error_code ec;
+    if (!std::filesystem::exists(p, ec)) { std::ofstream(p, std::ios::binary).put('P'); }
+}
+
+bool WorldSave::saveBlob(const std::string& name, const std::vector<uint8_t>& bytes,
+                         uint32_t blobFormatVersion) const {
+    if (!validBlobName(name)) {
+        std::cerr << "[WorldSave] rejected blob name '" << name << "'\n";
+        return false;
+    }
+    markPending();
+    std::vector<uint8_t> f;
+    f.insert(f.end(), kBlobMagic, kBlobMagic + 4);
+    put32(f, blobFormatVersion);
+    put64(f, bytes.size());
+    put32(f, crc32(bytes.data(), bytes.size()));
+    f.insert(f.end(), bytes.begin(), bytes.end());
+    return writeFileAtomic(blobPath(name), f.data(), f.size());
+}
+
+std::optional<std::vector<uint8_t>> WorldSave::loadBlob(const std::string& name) const {
+    if (!validBlobName(name)) return std::nullopt;
+    BlobHeader h; std::vector<uint8_t> payload;
+    if (!parseBlob(readFile(blobPath(name)), h, &payload)) return std::nullopt;
+    return payload;
+}
+
+uint32_t WorldSave::blobFormatVersion(const std::string& name) const {
+    if (!validBlobName(name)) return 0;
+    BlobHeader h;
+    return parseBlob(readFile(blobPath(name)), h, nullptr) ? h.version : 0;
+}
+
+namespace {
+struct ManifestEntry { uint32_t version; uint64_t length; uint32_t crc; };
+struct Manifest { uint64_t generation = 0; std::map<std::string, ManifestEntry> blobs; };
+
+bool readManifest(const std::string& path, Manifest& m) {
+    const auto f = readFile(path);
+    if (f.size() < 4 + 8 + 4 + 4 || std::memcmp(f.data(), kManifestMagic, 4) != 0) return false;
+    // Trailing CRC32 over everything before it guards against a damaged manifest.
+    uint32_t stored = 0; size_t co = f.size() - 4; get32(f, co, stored);
+    if (crc32(f.data(), f.size() - 4) != stored) return false;
+    size_t o = 4; uint32_t count = 0;
+    if (!get64(f, o, m.generation) || !get32(f, o, count)) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t nlen = 0, ver = 0, crc = 0; uint64_t len = 0;
+        if (!get32(f, o, nlen) || o + nlen > f.size() - 4) return false;
+        std::string name(f.begin() + o, f.begin() + o + nlen); o += nlen;
+        if (!get32(f, o, ver) || !get64(f, o, len) || !get32(f, o, crc)) return false;
+        m.blobs[name] = {ver, len, crc};
+    }
+    return true;
+}
+}  // namespace
+
+uint64_t WorldSave::committedGeneration() const {
+    Manifest m;
+    return readManifest((std::filesystem::path(dir_) / kManifestName).string(), m) ? m.generation : 0;
+}
+
+bool WorldSave::commitGeneration() const {
+    Manifest m;
+    const std::string mpath = (std::filesystem::path(dir_) / kManifestName).string();
+    const uint64_t next = (readManifest(mpath, m) ? m.generation : 0) + 1;
+
+    // Snapshot every valid blob on disk. Scanning (rather than tracking in
+    // memory) means a freshly constructed WorldSave commits correctly too.
+    Manifest out; out.generation = next;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(dir_, ec)) {
+        const std::string fn = e.path().filename().string();
+        if (fn.rfind("blob_", 0) != 0 || e.path().extension() != ".vxb") continue;
+        BlobHeader h;
+        if (!parseBlob(readFile(e.path().string()), h, nullptr)) continue;  // skip damaged
+        out.blobs[fn.substr(5, fn.size() - 5 - 4)] = {h.version, h.length, h.crc};
+    }
+
+    std::vector<uint8_t> b;
+    b.insert(b.end(), kManifestMagic, kManifestMagic + 4);
+    put64(b, out.generation);
+    put32(b, static_cast<uint32_t>(out.blobs.size()));
+    for (auto& [name, en] : out.blobs) {
+        put32(b, static_cast<uint32_t>(name.size()));
+        b.insert(b.end(), name.begin(), name.end());
+        put32(b, en.version); put64(b, en.length); put32(b, en.crc);
+    }
+    put32(b, crc32(b.data(), b.size()));
+    if (!writeFileAtomic(mpath, b.data(), b.size())) return false;
+
+    // Only now is the save complete: drop the pending marker.
+    std::filesystem::remove(std::filesystem::path(dir_) / kPendingName, ec);
+    return !ec;
+}
+
+bool WorldSave::isConsistent() const {
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::path(dir_) / kPendingName, ec)) return false;
+    Manifest m;
+    const std::string mpath = (std::filesystem::path(dir_) / kManifestName).string();
+    if (!std::filesystem::exists(mpath, ec)) return true;   // never committed, nothing pending
+    if (!readManifest(mpath, m)) return false;               // manifest damaged
+    for (auto& [name, en] : m.blobs) {
+        BlobHeader h;
+        if (!parseBlob(readFile(blobPath(name)), h, nullptr)) return false;
+        if (h.length != en.length || h.crc != en.crc || h.version != en.version) return false;
+    }
+    return true;
 }
 
 }  // namespace persistence

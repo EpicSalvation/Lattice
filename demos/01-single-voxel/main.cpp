@@ -43,7 +43,6 @@ layers:
                         + std::to_string(pluginManager.layerGenerators().size())).c_str());
 
     Engine engine;
-    engine.start();
 
     // M2: open window and initialise bgfx renderer.
     platform::Window window(800, 600, "VoxelEngine — M2 Demo");
@@ -96,6 +95,9 @@ layers:
         float dt = std::chrono::duration<float>(now - prevTime).count();
         prevTime = now;
         if (dt > 0.1f) dt = 0.1f;  // guard against hitches on first frame / focus regain
+        // The host owns the loop: Engine::update steps plugin tick hooks, network
+        // sync and audio. (Engine::start()'s hidden thread was removed.)
+        engine.update(static_cast<double>(dt));
 
         // Toggle free-camera with F (edge-triggered).
         bool curKeyF = (glfwGetKey(glfwWin, GLFW_KEY_F) == GLFW_PRESS);
@@ -181,6 +183,5 @@ layers:
     }
 
     renderer.shutdown();
-    engine.stop();
     return 0;
 }

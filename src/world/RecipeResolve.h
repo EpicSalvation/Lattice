@@ -1,8 +1,8 @@
 #pragma once
 
 #include <vector>
-#include "Recipe.h"
-#include "ResolvedRecipe.h"
+#include "world/Recipe.h"
+#include "world/ResolvedRecipe.h"
 
 struct Recipe;
 class PluginManager;

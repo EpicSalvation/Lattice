@@ -1,4 +1,4 @@
-#include "Layer.h"
+#include "world/Layer.h"
 
 Layer::Layer(const LayerDef& def)
     : name_(def.name),
@@ -53,6 +53,7 @@ bool Layer::setVoxel(const WorldCoord& pos, const Voxel& voxel) {
     if (it == chunks_.end()) return false;
     it->second->at(lv.x, lv.y, lv.z) = voxel;
     it->second->markDirty();
+    it->second->bumpRevision();   // mesh-visible change (async remesh staleness check)
     return true;
 }
 
@@ -62,6 +63,9 @@ bool Layer::setVoxelNoDirty(const WorldCoord& pos, const Voxel& voxel) {
     auto it = chunks_.find(lv.chunk);
     if (it == chunks_.end()) return false;
     it->second->at(lv.x, lv.y, lv.z) = voxel;
+    // No markDirty (this is a simulation write that must not be persisted), but the
+    // visible geometry changed, so the revision still has to move.
+    it->second->bumpRevision();
     return true;
 }
 

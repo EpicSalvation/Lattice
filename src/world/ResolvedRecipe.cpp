@@ -1,10 +1,10 @@
-#include "ResolvedRecipe.h"
+#include "world/ResolvedRecipe.h"
 
 #include <algorithm>
 #include <cmath>
 
-#include "Chunk.h"
-#include "Voxel.h"
+#include "world/Chunk.h"
+#include "world/Voxel.h"
 
 namespace {
 

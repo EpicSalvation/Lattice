@@ -70,6 +70,20 @@ int initSuppressFilter(PluginContext* ctx) {
     return 0;
 }
 
+
+// Make every chunk the test edits land in resident.
+//
+// WHY: EditPipeline only commits, fires on_voxel_modified and broadcasts when
+// World::setVoxel actually wrote a voxel (the chunk is resident). This test used to
+// edit coordinates in chunks that were never loaded, so each "edit" silently failed
+// to write yet was still announced to hooks and peers; the test was counting that
+// phantom announcement. The assertions below are about interest-management routing
+// and are unchanged — only the setup now loads the chunks so the edits are real.
+void loadEditChunks(World& w) {
+    for (ChunkCoord c : {ChunkCoord{0, 0, 0}, ChunkCoord{62, 0, 62}, ChunkCoord{112, 0, 112}})
+        w.loadChunk(c, nullptr);
+}
+
 }  // namespace
 
 TEST(InterestManagement, ModesFilterAndPluginOverride) {
@@ -79,6 +93,7 @@ TEST(InterestManagement, ModesFilterAndPluginOverride) {
     LayerConfig config = LayerConfig::loadFromString(kLayerYaml);
 
     World               serverWorld(config);
+    loadEditChunks(serverWorld);
     PluginManager       serverPm;
     net::NetworkManager serverNm;
     serverNm.init(serverWorld, serverPm);
@@ -86,6 +101,8 @@ TEST(InterestManagement, ModesFilterAndPluginOverride) {
     ASSERT_TRUE(serverNm.startServer(28041, 8));
 
     World               worldA(config), worldB(config);
+    loadEditChunks(worldA);
+    loadEditChunks(worldB);
     PluginManager       pmA, pmB;
     net::NetworkManager nmA, nmB;
     pmA.wireInPlugin(initCountA);

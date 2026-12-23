@@ -110,12 +110,15 @@ game-rule enforcement:
 
 ```cpp
 ctx->register_authority_policy(ctx, [](PlayerId peer, WorldCoord pos,
-    const Voxel* proposed, void* ud) -> bool {
+    const Voxel* proposed, EditOrigin origin, void* ud) -> bool {
     // Return true to allow the edit, false to reject it
 
-    // Example: protect a spawn region
-    if (glm::length(pos.value - glm::dvec3(0, 0, 0)) < 10.0)
-        return false;  // reject edits near spawn
+    // Example: protect a spawn region from PLAYERS. `origin` is
+    // EditOrigin::Simulation for edits written by plugins (structural collapse,
+    // fluid flow), which usually should not be blocked by a player-facing rule.
+    if (origin == EditOrigin::Player &&
+        glm::length(pos.value - glm::dvec3(0, 0, 0)) < 10.0)
+        return false;  // reject player edits near spawn
 
     return true;
 }, nullptr);
@@ -374,8 +377,9 @@ engine.setNetworkManager(&nm);
 
 // Authority policy: protect spawn
 ctx->register_authority_policy(ctx, [](PlayerId peer, WorldCoord pos,
-    const Voxel* proposed, void* ud) -> bool {
-    return glm::length(pos.value) >= 10.0;  // reject edits near origin
+    const Voxel* proposed, EditOrigin origin, void* ud) -> bool {
+    // reject player edits near origin; let simulation edits through
+    return origin == EditOrigin::Simulation || glm::length(pos.value) >= 10.0;
 }, nullptr);
 
 // Player lifecycle

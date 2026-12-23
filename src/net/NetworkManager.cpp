@@ -1,5 +1,6 @@
 #include "net/NetworkManager.h"
 #include "net/ITransport.h"
+#include "core/EditPipeline.h"
 #include "net/ENetTransport.h"
 #include "net/NetPackets.h"
 #include "net/NetJoinHandshake.h"
@@ -37,13 +38,37 @@ void NetworkManager::init(World& world, PluginManager& pm)
         },
         this);
 
-    // Wire plugin edits (ctx->apply_edit) through the single edit choke point so a
-    // structural-response plugin's writes take the same path as a player edit and
-    // return through on_voxel_modified — closing the M13 cascade feedback loop
-    // (ARCHITECTURE §7). Plugin edits are attributed to the local player.
+    // Build the engine-owned edit pipeline and attach the network-specific halves.
+    pipeline_ = std::make_unique<EditPipeline>(world, pm);
+
+    // A client forwards intents to the authority instead of deciding edits itself.
+    // Returning false when we are NOT a client lets the authority/offline path run.
+    pipeline_->setClientRouter(
+        [this](PlayerId, WorldCoord pos, const Voxel& v) {
+            if (role_ != SessionRole::Client) return false;
+            sendEditIntent(pos, v);
+            return true;
+        });
+
+    // The authority tells peers about each COMMITTED edit (only called after a
+    // successful commit, with the possibly-transformed voxel).
+    pipeline_->setBroadcast(
+        [this](PlayerId source, WorldCoord pos, const Voxel& v) {
+            if (role_ == SessionRole::Server || role_ == SessionRole::HostPeer) {
+                const uint32_t seq = nextSeqNo_++;
+                broadcastCommittedEdit(seq, source, pos, v, /*exclude_peer=*/0);
+            }
+        });
+
+    // Wire plugin edits (ctx->apply_edit) into the same pipeline so a structural-
+    // response plugin's writes take the path a player edit takes and return through
+    // on_voxel_modified, closing the M13 cascade feedback loop (ARCHITECTURE §7).
+    // Plugin edits are Simulation-origin and attributed to the local player.
     pm.setEditHandler(
         [](WorldCoord pos, const Voxel* v, void* user) {
-            if (v) static_cast<NetworkManager*>(user)->applyEdit(kLocalPlayer, pos, *v);
+            auto* self = static_cast<NetworkManager*>(user);
+            if (v && self->pipeline_)
+                self->pipeline_->apply(pos, *v, kLocalPlayer, EditOrigin::Simulation);
         },
         this);
 
@@ -157,80 +182,40 @@ void NetworkManager::update(double /*dt*/)
 
 // ── Edit application choke point ──────────────────────────────────────────────
 
-void NetworkManager::applyEdit(PlayerId source, WorldCoord pos, const Voxel& voxel)
+bool NetworkManager::applyEdit(PlayerId source, WorldCoord pos, const Voxel& voxel)
 {
-    if (!world_ || !pm_) return;
-
-    const bool isAuthority = (role_ == SessionRole::Server ||
-                               role_ == SessionRole::HostPeer ||
-                               role_ == SessionRole::Offline);
-
-    if (!isAuthority) {
-        // Client: forward the edit intent to the server rather than applying locally.
-        EditIntentPayload intent;
-        intent.x                    = pos.value.x;
-        intent.y                    = pos.value.y;
-        intent.z                    = pos.value.z;
-        intent.density              = voxel.material.density;
-        intent.structural_strength  = voxel.material.structural_strength;
-        intent.thermal_conductivity = voxel.material.thermal_conductivity;
-        intent.porosity             = voxel.material.porosity;
-        intent.hardness             = voxel.material.hardness;
-        intent.light_emission       = voxel.material.light_emission;
-        intent.palette_index        = voxel.material.palette_index;
-        auto buf = encode_edit_intent(intent);
-        // Send on channel 0 (Reliable) to the server (peer 1 in a simple two-node setup).
-        // In a multi-peer topology, the "server peer" is always the first connected peer.
-        if (transport_->isConnected()) {
-            // Find any connected server peer — use peer id 1 as the convention for the
-            // first connected peer (the server) in a client session.
-            for (auto& [peer_id, player_id] : peerToPlayer_) {
-                transport_->send(peer_id, 0, buf.data(), buf.size(), Reliability::Reliable);
-                break;  // only one server
-            }
-        }
-        return;
-    }
-
-    // Authority path: check registered authority policies first.
-    for (const auto& policy : pm_->authorityPolicies()) {
-        if (policy.fn && !policy.fn(source, pos, &voxel, policy.user_data)) {
-            // Policy rejected the edit — silent discard.
-            return;
-        }
-    }
-
-    // Commit via on_edit_received (default: Apply / last-write-wins).
-    Voxel committed = voxel;
-    const auto& editHooks = pm_->editReceivedHooks();
-    if (!editHooks.empty()) {
-        Voxel transformed = voxel;
-        EditResolution res = editHooks[0].fn(source, pos, &voxel, &transformed,
-                                             editHooks[0].user_data);
-        if (res == EditResolution::Discard) return;
-        if (res == EditResolution::Transform) committed = transformed;
-    }
-
-    commitAndBroadcast(source, pos, committed);
+    // All policy / on_edit_received / commit / hook logic now lives in EditPipeline
+    // (core/EditPipeline.h). NetworkManager only supplies the two network-specific
+    // pieces through callbacks installed in init(): forwarding an intent when we are a
+    // client, and broadcasting a committed edit when we are the authority. Kept as a
+    // method (rather than removed) because tests, demos and the join/replication
+    // paths already call it as "the" player-edit entry point.
+    if (!pipeline_) return false;
+    return pipeline_->apply(pos, voxel, source, EditOrigin::Player);
 }
 
-void NetworkManager::commitAndBroadcast(PlayerId source, WorldCoord pos, const Voxel& voxel)
+void NetworkManager::sendEditIntent(WorldCoord pos, const Voxel& voxel)
 {
-    if (!world_ || !pm_) return;
-
-    // Commit the edit.
-    const Voxel old_voxel = world_->getVoxel(pos);
-    world_->setVoxel(pos, voxel);
-
-    // Fire on_voxel_modified with the originating source.
-    for (const auto& hook : pm_->voxelModifiedHooks()) {
-        if (hook.fn) hook.fn(pos, &old_voxel, &voxel, source, hook.user_data);
-    }
-
-    // Broadcast the committed edit to all peers (Server/HostPeer only).
-    if (role_ == SessionRole::Server || role_ == SessionRole::HostPeer) {
-        uint32_t seq = nextSeqNo_++;
-        broadcastCommittedEdit(seq, source, pos, voxel, /*exclude_peer=*/0);
+    EditIntentPayload intent;
+    intent.x                    = pos.value.x;
+    intent.y                    = pos.value.y;
+    intent.z                    = pos.value.z;
+    intent.density              = voxel.material.density;
+    intent.structural_strength  = voxel.material.structural_strength;
+    intent.thermal_conductivity = voxel.material.thermal_conductivity;
+    intent.porosity             = voxel.material.porosity;
+    intent.hardness             = voxel.material.hardness;
+    intent.light_emission       = voxel.material.light_emission;
+    intent.palette_index        = voxel.material.palette_index;
+    auto buf = encode_edit_intent(intent);
+    // Send on channel 0 (Reliable) to the server. In a multi-peer topology the
+    // "server peer" is always the first connected peer.
+    if (transport_ && transport_->isConnected()) {
+        for (auto& [peer_id, player_id] : peerToPlayer_) {
+            (void)player_id;
+            transport_->send(peer_id, 0, buf.data(), buf.size(), Reliability::Reliable);
+            break;  // only one server
+        }
     }
 }
 
@@ -474,13 +459,11 @@ void NetworkManager::handleCommittedEdit(const InboundPacket& pkt)
     v.material.light_emission       = p.light_emission;
     v.material.palette_index        = p.palette_index;
 
-    const Voxel old_voxel = world_->getVoxel(pos);
-    world_->setVoxel(pos, v);
-
-    PlayerId source = static_cast<PlayerId>(p.source_player);
-    for (const auto& hook : pm_->voxelModifiedHooks()) {
-        if (hook.fn) hook.fn(pos, &old_voxel, &v, source, hook.user_data);
-    }
+    // The authority already ran policies and on_edit_received; a client only commits
+    // what it is told. commitEdit skips those stages and never re-broadcasts, which
+    // is exactly the contract of this path (and is now the same code the authority
+    // uses, instead of a second hand-written copy).
+    pipeline_->commitEdit(pos, v, static_cast<PlayerId>(p.source_player));
 }
 
 void NetworkManager::handleNetMessage(const InboundPacket& pkt)

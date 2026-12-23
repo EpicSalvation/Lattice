@@ -6,9 +6,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Voxel.h"
-#include "Chunk.h"
-#include "ChunkCoordMath.h"
+#include "world/Voxel.h"
+#include "world/Chunk.h"
+#include "world/ChunkCoordMath.h"
 #include "core/LayerConfig.h"
 
 // One layer of the world: a streaming cache of fixed-size Chunks keyed by

@@ -197,7 +197,7 @@ or per frame.
 
 | API | Default | When you'd call it |
 |-----|---------|--------------------|
-| `setTargetFrameRate(int fps)` / `getTargetFrameRate()` | `60` | Cap the game-loop frame rate; the loop sleeps to hold it. |
+| `update(double dt)` | — | Call once per frame from your own loop. The engine has no thread or frame cap of its own (`start()/stop()/setTargetFrameRate()` were removed); pace frames with vsync or your own sleep. |
 | `getMetrics() → EngineMetrics` | — | Per-frame snapshot: `frameTimeSec`, `drawCalls`, `voiceCount`, `decompInFlight`, and per-layer resident-chunk / decomposed-macro counts. Replaces ad-hoc per-demo HUD recomputation; drives HUDs and profiling. |
 | `setNetworkManager` / `setAudioManager` / `setFluidSystem` / `setThermalSystem` / `setLightingSystem` / `setRenderer` / `setDecompositionManager` | all `nullptr` | Attach optional subsystems; null disables that subsystem (single-player demos leave most null). Field-system setters also enable the read-only queries below. |
 | `temperatureAt` / `fluidAmountAt` / `lightAt(WorldCoord)` | ambient default when unattached | Read-only sampling of the fluid/thermal/lighting field overlays; returns the absent-cell default when no system is attached. |

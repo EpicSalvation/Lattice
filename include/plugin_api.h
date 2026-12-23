@@ -10,6 +10,7 @@
  */
 
 #include "WorldCoord.h"
+#include "core/EditOrigin.h"   // EditOrigin: passed to authority policies (ABI 4)
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -433,8 +434,10 @@ using OnThermalEventFn = void(*)(
  * The handler returns Apply, Discard, or Transform. On Transform it writes the
  * substituted voxel to *out_voxel; on Apply/Discard out_voxel is ignored. The
  * default built-in returns Apply (last-write-wins). Must be called from the
- * single edit-application choke point (NetworkManager::applyEdit) so every
- * edit, local or remote, passes through.
+ * single edit-application choke point (EditPipeline::apply) so every
+ * edit, local or remote, passes through. Only ONE handler is active (registering
+ * again overwrites): combining several handlers' Transform results has no
+ * unambiguous order, unlike authority policies, which stack.
  * @param proposing_player peer proposing the edit
  * @param position         world-space position of the edit
  * @param proposed_voxel   the proposed voxel value
@@ -501,14 +504,20 @@ using InterestFilterFn = bool(*)(
 );
 
 /**
- * @brief Called by NetworkManager to validate edit intents before they reach on_edit_received.
+ * @brief Called by the EditPipeline to validate edits before they reach on_edit_received.
  *
  * Returns true to forward, false to reject without notifying the authority.
- * When no policy is registered the engine defaults to built-in server
- * authority (all edits forwarded).
+ * Multiple policies may be registered; they all run, in registration order, and the
+ * first false rejects. When none is registered the engine defaults to built-in
+ * server authority (all edits forwarded).
  * @param peer_id        proposing peer
  * @param position       world-space position of the edit
  * @param proposed_voxel the proposed voxel value
+ * @param origin         EditOrigin::Player for an intentional player edit, or
+ *                       EditOrigin::Simulation for an edit a plugin wrote through
+ *                       apply_edit (structural collapse, fluid flow, debris).
+ *                       Game rules like a build ceiling should normally reject
+ *                       only Player edits. (Added in ABI 4.)
  * @param user_data      opaque pointer supplied at registration
  * @return true to forward the edit, false to reject it
  */
@@ -516,6 +525,42 @@ using AuthorityPolicyFn = bool(*)(
     PlayerId     peer_id,
     WorldCoord   position,
     const Voxel* proposed_voxel,
+    EditOrigin   origin,
+    void*        user_data
+);
+
+/**
+ * @brief Compute the coarse voxel a decomposed macro collapses back into (Task 9).
+ *
+ * WHY: when the camera moves away, a decomposed macro voxel is re-atomized: its fine
+ * child voxels are discarded and ONE coarse voxel is written back. By default that is
+ * the macro's original cached value, which ignores everything that changed in the
+ * fine detail. A plugin can register this hook to derive the coarse voxel from the
+ * fine voxels instead (e.g. summarise machines built inside a hub voxel).
+ *
+ * Called before the children are evicted, so they are still intact.
+ *
+ * @param layer_name    the composite layer whose macro is collapsing
+ * @param macro_center  world-space centre of the macro voxel
+ * @param fine_voxels   the macro's footprint sampled from the immediate child layer,
+ *                      fine_per_axis^3 voxels, X fastest then Y then Z; positions in
+ *                      chunks that are not resident read as empty. If the child layer is
+ *                      itself composite, these are its current (possibly coarse) voxels.
+ * @param fine_count    number of entries in fine_voxels (== fine_per_axis^3)
+ * @param fine_per_axis fine voxels per macro edge (parent size / child size, rounded)
+ * @param inout_coarse  PRE-FILLED with the default value the engine would restore, so a
+ *                      hook may change only some fields. Written only if you return true.
+ * @param user_data     opaque pointer supplied at registration
+ * @return true to use *inout_coarse; false to keep the engine's default (any edits to
+ *         *inout_coarse are discarded)
+ */
+using MacroReaggregateFn = bool(*)(
+    const char*  layer_name,
+    WorldCoord   macro_center,
+    const Voxel* fine_voxels,
+    uint32_t     fine_count,
+    int          fine_per_axis,
+    Voxel*       inout_coarse,
     void*        user_data
 );
 
@@ -627,6 +672,10 @@ static constexpr AudioEmitterId kInvalidEmitterId = 0;
  * @param user_data opaque pointer supplied at registration
  */
 using OnTickFn = void(*)(double dt, void* user_data);
+
+/// Opaque id returned by hook registrations that can later be removed.
+/// 0 is never issued and means "invalid". (ABI 4)
+using HookHandle = uint32_t;
 
 /**
  * @brief Move result returned by the plugin ABI's move_aabb.
@@ -1001,9 +1050,14 @@ struct PluginContext {
      * @brief Register an authority-policy validator.
      *
      * Called for each incoming edit intent before it reaches on_edit_received.
-     * Returning false rejects the edit without informing the authority. Only
-     * one policy may be active; re-registering overwrites with a logged
-     * warning.
+     * Returning false rejects the edit without informing the authority.
+     * Policies STACK: every registered policy runs in registration order and the
+     * first one to return false rejects the edit. (Earlier versions kept only the
+     * last registration; plugins relying on that overwrite should be reviewed.)
+     * A policy is removed when its owning plugin unloads. Edits written by
+     * plugins through apply_edit pass through policies too, tagged
+     * EditOrigin::Simulation; check the `origin` argument so game rules do not
+     * reject the engine's own structural/fluid edits unless that is intended.
      */
     void (*register_authority_policy)(
         PluginContext*    ctx,
@@ -1120,16 +1174,19 @@ struct PluginContext {
      * @brief Apply a voxel edit through the engine's single edit choke point.
      *
      * The same path every player and replicated network edit takes
-     * (NetworkManager::applyEdit → World::setVoxel → on_voxel_modified). This
+     * (EditPipeline::apply → World::setVoxel → on_voxel_modified). This
      * is the *public edit path* a structural-response plugin uses to act on an
      * on_structural_event: because the write returns through
      * on_voxel_modified, the structural pass re-dirties the parent macro and
      * the cascade feedback loop closes without any in-engine collapse routine
      * (§7). pos is a WorldCoord at the terminal layer; voxel is copied (need
      * not outlive the call) — pass an empty voxel to clear.
-     * @note Fail-soft: a no-op when no edit handler is installed (no
-     * NetworkManager attached), so a plugin that calls it in a non-networked
-     * host does nothing rather than crashing.
+     * @note Works in a single-player host: Engine::init installs an edit handler
+     * backed by the engine's EditPipeline, so no NetworkManager is required. It is
+     * a fail-soft no-op only for a bare PluginManager with no Engine attached. The
+     * edit is tagged EditOrigin::Simulation and still passes through authority
+     * policies, so a game rule that rejects building (e.g. a height ceiling) will
+     * also reject this plugin's collapse edits unless the policy checks the origin.
      */
     void (*apply_edit)(
         PluginContext* ctx,
@@ -1251,11 +1308,21 @@ struct PluginContext {
     // kinematic-body plugin can call it without linking engine internals.
     // -----------------------------------------------------------------------
 
-    /// Register a per-frame tick handler, called once per frame with the elapsed dt.
-    void (*register_on_tick)(
+    /// Register a per-frame tick handler, called once per Engine::update with
+    /// the elapsed dt. Returns a handle for unregister_on_tick (never 0).
+    /// ABI 4: this used to return void; the changed return type is why the ABI
+    /// version was bumped. Hooks are still removed automatically on plugin unload.
+    HookHandle (*register_on_tick)(
         PluginContext* ctx,
         OnTickFn       fn,
         void*          user_data
+    );
+
+    /// Remove a tick handler registered with register_on_tick. Unknown or 0
+    /// handles are ignored, so it is always safe to call (ABI 4).
+    void (*unregister_on_tick)(
+        PluginContext* ctx,
+        HookHandle     handle
     );
 
     /**
@@ -1280,6 +1347,23 @@ struct PluginContext {
         double         delta_x, double delta_y, double delta_z,
         double         gravity_dir_x, double gravity_dir_y, double gravity_dir_z
     );
+
+    /**
+     * @brief Register a macro re-aggregation hook (see MacroReaggregateFn).
+     *
+     * Hooks run in registration order; the first to return true wins and later hooks
+     * are skipped. With none registered (or all declining) the engine restores the
+     * macro's cached original voxel exactly as before. The resulting voxel is written
+     * without marking the chunk dirty: it is derived rendered state, not an edit.
+     * Removed automatically when the plugin unloads.
+     *
+     * Appended at the END of PluginContext so existing field offsets are unchanged.
+     */
+    void (*register_macro_reaggregate)(
+        PluginContext*     ctx,
+        MacroReaggregateFn fn,
+        void*              user_data
+    );
 };
 
 // ---------------------------------------------------------------------------
@@ -1290,7 +1374,7 @@ struct PluginContext {
 // way. The engine checks a plugin's stamped version at load time and rejects
 // a mismatch with a clear diagnostic rather than risking silent corruption.
 // ---------------------------------------------------------------------------
-static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 3;
+static constexpr uint32_t VOXEL_PLUGIN_ABI_VERSION = 4;  // 4: register_on_tick returns HookHandle; unregister_on_tick; EditOrigin in policies; register_macro_reaggregate
 
 // ---------------------------------------------------------------------------
 // Plugin entry point

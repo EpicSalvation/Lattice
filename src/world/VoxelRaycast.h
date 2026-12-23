@@ -3,7 +3,7 @@
 #include <glm/glm.hpp>
 
 #include "WorldCoord.h"
-#include "ChunkCoordMath.h"
+#include "world/ChunkCoordMath.h"
 
 class World;
 

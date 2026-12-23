@@ -1,6 +1,6 @@
 #include "VoxelCollision.h"
-#include "World.h"
-#include "ChunkCoordMath.h"
+#include "world/World.h"
+#include "world/ChunkCoordMath.h"
 
 #include <algorithm>
 #include <cmath>
